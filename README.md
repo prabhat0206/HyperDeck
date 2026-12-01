@@ -1,0 +1,68 @@
+# DeskBox
+
+**DeskBox** is a native **Rust rewrite** of the [PhoneBox](https://github.com/ersinkoc/phonebox) desktop agent for macOS, maintained by **Prabhat Ranjan**.
+
+It implements full HTTP, HTTPS/TLS, SSE, WebSocket, and ADB wire compatibility with the unmodified `PhoneBox` Android companion app (`0.10.4`), replacing the `.NET 10` CLR runtime and frequent subprocess forks with native macOS FFI (`Mach`, `IOKit`, `CoreAudio`, `CoreGraphics`, `libproc`, `NSPasteboard`, `UNUserNotificationCenter`) and persistent sockets.
+
+## Highlights
+
+- **~9.8× lower physical memory footprint**: **11–12 MB** `footprint` on Apple Silicon (`21–30 MB` RSS) vs **117 MB** (127 MB peak) for the original `.NET 10` agent.
+- **Zero steady-state `fork()`/`exec` overhead**: Uses Mach `host_statistics64`, `IOAccelerator`/`AppleSMC`, `libproc`, Darwin `IPPROTO_ICMP` `SOCK_DGRAM`, CoreAudio property listeners, and a persistent TCP client to ADB (`127.0.0.1:5037`) instead of spawning external commands every second.
+- **<1% idle/streaming CPU & 5.4× smaller binary**: ~21 MB stripped LTO release binary with 15 OS threads and `0.9%` CPU during live `1 Hz` SSE panel streaming.
+- **Full parity across all 167 upstream `(method, path)` routes**:
+  - **Core & Security**: `ConfigStore` (0600 permissions, JSONC support, `X-Config-Version` conflict checks, secret redaction), `PushStore` (`data.json` persistence + 50-event ring buffer), ECDSA P-256 `lan-cert.pfx` pairing/TLS pinning, and `RequestGate` across Local HTTP (`:8765`), USB HTTPS (`adb reverse`), and optional Wi-Fi HTTPS (`:8766`).
+  - **macOS Native**: Apple Silicon CPU/GPU/temp telemetry, CoreAudio volume/device control, `libproc` process manager, `.app` icon catalog, `CGEvent` trackpad gestures & keyboard/shortcut runner, dictation, and `CGSession` lock sync.
+  - **AI & Developer Integrations**: Discord Unix IPC voice/chat/screen-share, AI session watchers (`Claude`, `Codex`, `Grok`, `Cursor`, `Pi`, `GentleShell`, `Antigravity`, `OpenCode`), quota & GitHub GraphQL monitors, interactive phone approval hooks (`Claude`, `Codex`, `Cursor`, `WorkBuddy`, `Pi`), `MediaMonitor` + LRCLIB lyrics + Spotify PKCE + Plex.
+  - **Bridge, Control Deck & Widget Backends**: Clipboard sync SSE + OTP-extracting macOS notifications, `RuleEngine` (`WhileActive` undo, sustain/cooldown), `ChargeGuard`, OBS WebSocket 5, MQTT 3.1.1 over TCP/TLS/WebSocket, Home Assistant, Docker/Podman, Calendar ICS, RSS/Atom feeds, Photos/Immich, RTSP cameras, Steam/OtherGames, Slack, Device Batteries, and Stocks/Guba.
+  - **Optional Menu Bar**: Run with `--menu-bar` for an AppKit `NSStatusBar` tray icon or `--no-menu-bar` for headless `launchd` operation.
+
+## Workspace Architecture
+
+| Crate | Responsibility |
+|---|---|
+| `pb-core` | Config schema/persistence, `PushStore`, `StateFrameCache`, ECDSA P-256 certificates, QR pairing, `RequestGate` security |
+| `pb-adb` | Persistent `127.0.0.1:5037` ADB multiplexer, `UsbKeyProvider` key/pin sync, `adb reverse`, wake/stay-awake management |
+| `pb-macos` | Native macOS FFI (`Mach`, `IOKit`/`AppleSMC`, `CoreAudio`, `CoreGraphics`, `libproc`, `NSPasteboard`, `AppKit` menu bar) |
+| `pb-integrations` | Discord local IPC, AI session/quota/GitHub monitors, AI approval hooks, `MediaMonitor`, Spotify PKCE, Plex |
+| `pb-bridge` | Phone clipboard bridge, `BridgeStream` (`Last-Event-ID` SSE), OTP detection, `UNUserNotificationCenter` helper |
+| `pb-extras` | `RuleEngine`, `ChargeGuard`, `ControlDeck`, OBS WS5, MQTT 3.1.1, Home Assistant, Docker, Calendar, Feeds, Photos, Cameras, Steam, Slack, Batteries, Stocks |
+| `pb-server` | `tokio` + `axum` + `rustls` daemon, embedded `settings.html` and `www/` panel assets, SSE/WebSocket handlers, CLI entry point |
+
+## Build & Run
+
+Prerequisites: macOS (Apple Silicon or Intel), Rust toolchain (`rustc` / `cargo`), and `adb` (`brew install android-platform-tools`).
+
+```sh
+# Run the full test suite
+cargo test --workspace
+
+# Build the optimized release binary
+cargo build --release
+
+# Run locally on default port 8765 (with optional --menu-bar)
+./target/release/phonebox-agent
+```
+
+### Installing as macOS `launchd` Agent
+
+The helper scripts in `scripts/` install and code-sign the binary to `~/Library/Application Support/PhoneBox/app/phonebox-agent` while keeping any existing `.NET` `PhoneBoxAgent` and plist backup intact:
+
+```sh
+# Build, sign, and cut over net.oxog.phonebox.agent LaunchAgent
+./scripts/install-macos.sh
+
+# Or install an already-built release binary
+./scripts/install-macos.sh --prebuilt
+
+# Instant rollback to original .NET PhoneBoxAgent if present
+./scripts/rollback-macos.sh
+```
+
+## Upstream Attribution
+
+DeskBox is a ground-up Rust rewrite of the desktop agent from **[ersinkoc/phonebox](https://github.com/ersinkoc/phonebox)** (MIT License, Copyright (c) 2026 Ersin KOÇ).
+The embedded web settings UI, panel widget assets (`crates/pb-server/assets/`), catalog definitions, and protocol specification originate from the upstream PhoneBox project so that DeskBox remains a drop-in replacement for the `PhoneBox` Android app.
+
+## Author & License
+
+Maintained by **Prabhat Ranjan** ([github.com/prabhat0206/deskbox](https://github.com/prabhat0206/deskbox)) under the [MIT License](LICENSE).

@@ -1,0 +1,14 @@
+pub mod agent_hooks;
+pub mod approvals;
+pub mod claude_transcript;
+pub mod discord;
+pub mod github;
+pub mod llamaswap;
+pub mod lyrics;
+pub mod media;
+pub mod opencode_approvals;
+pub mod plex;
+pub mod quotas;
+pub mod sessions;
+pub mod spotify;
+pub mod tool_process;

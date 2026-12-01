@@ -1,0 +1,72 @@
+use axum::body::Body;
+use axum::http::{header, HeaderValue, StatusCode, Uri};
+use axum::response::{IntoResponse, Redirect, Response};
+use regex::Regex;
+use rust_embed::Embed;
+use std::sync::LazyLock;
+
+#[derive(Embed)]
+#[folder = "assets/"]
+pub struct Assets;
+
+static PANEL_FILE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(widgets/)?[A-Za-z0-9_.-]+$").unwrap());
+
+pub fn settings_html() -> Response {
+    match Assets::get("settings.html") {
+        Some(f) => (
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            f.data.into_owned(),
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub fn favicon_ico() -> Response {
+    match Assets::get("phonebox.ico") {
+        Some(f) => (
+            [(header::CONTENT_TYPE, "image/x-icon")],
+            f.data.into_owned(),
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub fn serve_panel_root(uri: &Uri) -> Response {
+    let raw = uri.path();
+    if !raw.ends_with('/') {
+        let mut target = "/panel/".to_string();
+        if let Some(q) = uri.query() {
+            target.push('?');
+            target.push_str(q);
+        }
+        return Redirect::temporary(&target).into_response();
+    }
+    serve_panel_file(Some("index.html"))
+}
+
+pub fn serve_panel_file(file: Option<&str>) -> Response {
+    let name = match file {
+        Some(s) if !s.is_empty() => s,
+        _ => "index.html",
+    };
+    if name.contains("..") || !PANEL_FILE_RE.is_match(name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let asset_path = format!("www/{}", name);
+    let Some(f) = Assets::get(&asset_path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mime = match name.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+    let mut resp = Response::new(Body::from(f.data.into_owned()));
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    resp
+}

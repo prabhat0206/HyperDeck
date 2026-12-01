@@ -1,0 +1,17 @@
+pub mod batteries;
+pub mod calendar;
+pub mod cameras;
+pub mod charge_guard;
+pub mod console;
+pub mod control_deck;
+pub mod docker;
+pub mod feeds;
+pub mod home_assistant;
+pub mod mqtt;
+pub mod obs;
+pub mod photos;
+pub mod radio;
+pub mod rule_engine;
+pub mod slack;
+pub mod steam;
+pub mod stocks;
