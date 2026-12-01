@@ -1,5 +1,7 @@
 # DeskBox
 
+[![CI](https://github.com/prabhat0206/deskbox/actions/workflows/ci.yml/badge.svg)](https://github.com/prabhat0206/deskbox/actions/workflows/ci.yml)
+
 **DeskBox** is a native **Rust rewrite** of the [PhoneBox](https://github.com/ersinkoc/phonebox) desktop agent for macOS, maintained by **Prabhat Ranjan**.
 
 It implements full HTTP, HTTPS/TLS, SSE, WebSocket, and ADB wire compatibility with the unmodified `PhoneBox` Android companion app (`0.10.4`), replacing the `.NET 10` CLR runtime and frequent subprocess forks with native macOS FFI (`Mach`, `IOKit`, `CoreAudio`, `CoreGraphics`, `libproc`, `NSPasteboard`, `UNUserNotificationCenter`) and persistent sockets.
@@ -63,6 +65,8 @@ The helper scripts in `scripts/` install and code-sign the binary to `~/Library/
 DeskBox is a ground-up Rust rewrite of the desktop agent from **[ersinkoc/phonebox](https://github.com/ersinkoc/phonebox)** (MIT License, Copyright (c) 2026 Ersin KOÇ).
 The embedded web settings UI, panel widget assets (`crates/pb-server/assets/`), catalog definitions, and protocol specification originate from the upstream PhoneBox project so that DeskBox remains a drop-in replacement for the `PhoneBox` Android app.
 
-## Author & License
+## Contributing & License
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture rules, security boundaries, and local check commands.
 
 Maintained by **Prabhat Ranjan** ([github.com/prabhat0206/deskbox](https://github.com/prabhat0206/deskbox)) under the [MIT License](LICENSE).
