@@ -12,17 +12,17 @@ Thanks for helping improve **DeskBox**! DeskBox is a native Rust rewrite of the 
 
 | Crate | Scope |
 |---|---|
-| `crates/pb-core` | Config schema/JSONC parsing/persistence, `PushStore`, `StateFrameCache`, ECDSA P-256 certificates, QR pairing, `RequestGate` policy |
-| `crates/pb-adb` | Persistent `127.0.0.1:5037` ADB socket multiplexer (`host:track-devices`, `reverse:forward`, `UsbKey` sync, stay-awake) |
-| `crates/pb-macos` | Native macOS FFI (`Mach`, `IOKit`/`AppleSMC`, `CoreAudio`, `CoreGraphics`, `libproc`, `NSPasteboard`, `AppKit` menu bar) |
-| `crates/pb-integrations` | Discord Unix IPC, AI session/quota/GitHub monitors, AI approval hooks, `MediaMonitor`, Spotify PKCE, Plex |
-| `crates/pb-bridge` | Clipboard bridge, `BridgeStream` (`Last-Event-ID` SSE), OTP detection, `UNUserNotificationCenter` notifier helper |
-| `crates/pb-extras` | `RuleEngine`, `ChargeGuard`, `ControlDeck`, OBS WS5, MQTT 3.1.1, Home Assistant, Docker, Calendar, Feeds, Photos, Cameras, Steam, Slack, Batteries, Stocks |
-| `crates/pb-server` | `tokio` + `axum` + `rustls` server, embedded `settings.html` and `www/` assets, route handlers, CLI entry point |
+| `crates/deskbox-core` | Config schema/JSONC parsing/persistence, `PushStore`, `StateFrameCache`, ECDSA P-256 certificates, QR pairing, `RequestGate` policy |
+| `crates/deskbox-adb` | Persistent `127.0.0.1:5037` ADB socket multiplexer (`host:track-devices`, `reverse:forward`, `UsbKey` sync, stay-awake) |
+| `crates/deskbox-macos` | Native macOS FFI (`Mach`, `IOKit`/`AppleSMC`, `CoreAudio`, `CoreGraphics`, `libproc`, `NSPasteboard`, `AppKit` menu bar) |
+| `crates/deskbox-integrations` | Discord Unix IPC, AI session/quota/GitHub monitors, AI approval hooks, `MediaMonitor`, Spotify PKCE, Plex |
+| `crates/deskbox-bridge` | Clipboard bridge, `BridgeStream` (`Last-Event-ID` SSE), OTP detection, `UNUserNotificationCenter` notifier helper |
+| `crates/deskbox-extras` | `RuleEngine`, `ChargeGuard`, `ControlDeck`, OBS WS5, MQTT 3.1.1, Home Assistant, Docker, Calendar, Feeds, Photos, Cameras, Steam, Slack, Batteries, Stocks |
+| `crates/deskbox-server` | `tokio` + `axum` + `rustls` server, embedded `settings.html` and `www/` assets, route handlers, CLI entry point |
 
 ## Security & Privacy Rules
 
-1. **Preserve listener boundaries (`crates/pb-core/src/security.rs`, `crates/pb-server/src/gate.rs`)**:
+1. **Preserve listener boundaries (`crates/deskbox-core/src/security.rs`, `crates/deskbox-server/src/gate.rs`)**:
    - Local HTTP (`127.0.0.1:8765`) enforces loopback `Host`, same-origin CORS/`Sec-Fetch-Site` rules, and blocks phone bridge endpoints (`/api/bridge/clipboard`, `/api/bridge/notification`, `/api/bridge/stream`).
    - USB (`adb reverse`) requires a valid `UsbLink` bearer token and empty `Origin`.
    - Wi-Fi (`:8766`) exposes only endpoints explicitly listed in `allowed_over_lan`. Adding a new route to `allowed_over_lan` requires justification in the PR description.
@@ -39,8 +39,8 @@ Thanks for helping improve **DeskBox**! DeskBox is a native Rust rewrite of the 
 ## Performance & macOS Native Guidelines
 
 - **Avoid steady-state subprocess forks**: Prefer `Mach`, `IOKit`, `CoreAudio`, `CoreGraphics`, `libproc`, and persistent sockets over spawning CLI tools (`ioreg`, `vm_stat`, `adb`, `osascript`) in background loops.
-- **Keep the Tokio runtime responsive**: Offload blocking FFI or disk operations with `tokio::task::spawn_blocking` when appropriate, and guard AppKit/`NSPasteboard` calls behind Objective-C `@try/@catch` boundaries (`crates/pb-macos/src/*.m`).
-- **Keep wire compatibility**: Response shapes and camelCase JSON field names must remain compatible with `PhoneBox-0.10.4.apk` and embedded `crates/pb-server/assets/settings.html` + `www/`.
+- **Keep the Tokio runtime responsive**: Offload blocking FFI or disk operations with `tokio::task::spawn_blocking` when appropriate, and guard AppKit/`NSPasteboard` calls behind Objective-C `@try/@catch` boundaries (`crates/deskbox-macos/src/*.m`).
+- **Keep wire compatibility**: Response shapes and camelCase JSON field names must remain compatible with `PhoneBox-0.10.4.apk` and embedded `crates/deskbox-server/assets/settings.html` + `www/`.
 
 ## Running Checks & Tests Locally
 
@@ -51,12 +51,12 @@ RUSTFLAGS="-D warnings" cargo check --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked
 cargo test --workspace --locked
 cargo build --release --locked
-python3 scripts/smoke-ci.py target/release/phonebox-agent
+python3 scripts/smoke-ci.py target/release/deskbox
 ```
 
 ### Writing Tests
 
-- Tests must be deterministic and isolated: use temporary directories (`std::env::temp_dir()`) and ephemeral OS-assigned ports (`:0`), never the user's live `~/Library/Application Support/PhoneBox/config.json` or port `8765`.
+- Tests must be deterministic and isolated: use temporary directories (`std::env::temp_dir()`) and ephemeral OS-assigned ports (`:0`), never the user's live `~/Library/Application Support/DeskBox/config.json` or port `8765`.
 - Use mock trait implementations (`TextPasteboard`, `MacNotifier`, `IdleSecondsProvider`) so test runs never touch the system clipboard or pop desktop notification banners.
 - Regression fixes should include a test that fails without the fix.
 

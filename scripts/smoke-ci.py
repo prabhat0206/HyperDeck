@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated end-to-end smoke check for a compiled DeskBox (phonebox-agent) binary."""
+"""Isolated end-to-end smoke check for a compiled DeskBox binary."""
 
 import argparse
 import json
@@ -16,7 +16,7 @@ import urllib.request
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("executable", help="Path to phonebox-agent binary")
+    parser.add_argument("executable", help="Path to deskbox binary")
     parser.add_argument("--version", default="0.10.4")
     parser.add_argument("--port", type=int, default=18765)
     args = parser.parse_args()
@@ -25,7 +25,7 @@ def main() -> None:
     exe.chmod(exe.stat().st_mode | 0o111)
 
     install_dir = subprocess.check_output([str(exe), "--print-install-dir"], text=True).strip()
-    assert install_dir.endswith("PhoneBox/app"), f"Unexpected install dir: {install_dir}"
+    assert install_dir.endswith("DeskBox/app"), f"Unexpected install dir: {install_dir}"
 
     base = f"http://127.0.0.1:{args.port}"
     with tempfile.TemporaryDirectory(prefix="deskbox-smoke-") as work:

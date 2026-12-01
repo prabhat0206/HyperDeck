@@ -2,14 +2,23 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP_DIR="$HOME/Library/Application Support/PhoneBox/app"
-DATA_DIR="$HOME/Library/Application Support/PhoneBox"
-PLIST="$HOME/Library/LaunchAgents/net.oxog.phonebox.agent.plist"
-BACKUP="$DATA_DIR/net.oxog.phonebox.agent.plist.dotnet.bak"
-BIN_SRC="$ROOT/target/release/phonebox-agent"
-BIN_DST="$APP_DIR/phonebox-agent"
-SIGN_ID="${PHONEBOX_CODESIGN_ID:-631CDCD483F4AEAF1C650DCE03142D57447BE038}"
-BUNDLE_ID="net.oxog.phonebox.agent"
+APP_BUNDLE="${DESKBOX_APP_BUNDLE:-/Applications/DeskBox.app}"
+AGENT_PLIST_NAME="com.prabhat.deskbox.agent.plist"
+AGENT_LABEL="com.prabhat.deskbox.agent"
+BUNDLE_ID="com.prabhat.deskbox"
+
+OLD_DATA_APP_DIR="$HOME/Library/Application Support/DeskBox/app"
+OLD_USER_PLIST="$HOME/Library/LaunchAgents/com.prabhat.deskbox.plist"
+LEGACY_DATA_DIR="$HOME/Library/Application Support/PhoneBox"
+LEGACY_PLIST="$HOME/Library/LaunchAgents/net.oxog.phonebox.agent.plist"
+LEGACY_BACKUP="$LEGACY_DATA_DIR/net.oxog.phonebox.agent.plist.dotnet.bak"
+LEGACY_BUNDLE_ID="net.oxog.phonebox.agent"
+
+BIN_SRC="$ROOT/target/release/deskbox"
+ICO_SRC="$ROOT/crates/deskbox-server/assets/phonebox.ico"
+BIN_DST="$APP_BUNDLE/Contents/MacOS/deskbox"
+SIGN_ID="${DESKBOX_CODESIGN_ID:-${PHONEBOX_CODESIGN_ID:-631CDCD483F4AEAF1C650DCE03142D57447BE038}}"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 if [ "${1:-}" != "--prebuilt" ]; then
   echo "==> Building release binary"
@@ -21,69 +30,149 @@ if [ ! -x "$BIN_SRC" ]; then
   exit 1
 fi
 
-echo "==> Stopping existing agent (keeping PhoneBoxAgent intact for rollback)"
+VERSION="$(python3 - "$ROOT/Cargo.toml" <<'PY'
+import pathlib, re, sys
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
+print(m.group(1) if m else "1.0.0")
+PY
+)"
+
+echo "==> Stopping existing agent (keeping .NET PhoneBoxAgent intact for rollback)"
 uid="$(id -u)"
-launchctl bootout "gui/$uid/$BUNDLE_ID" 2>/dev/null || true
-launchctl unload "$PLIST" 2>/dev/null || true
+if [ -x "$BIN_DST" ]; then
+  "$BIN_DST" --unregister-agent "$AGENT_PLIST_NAME" 2>/dev/null || true
+fi
+launchctl bootout "gui/$uid/$AGENT_LABEL" 2>/dev/null || true
+launchctl bootout "gui/$uid/com.prabhat.deskbox" 2>/dev/null || true
+launchctl bootout "gui/$uid/$LEGACY_BUNDLE_ID" 2>/dev/null || true
+launchctl unload "$OLD_USER_PLIST" 2>/dev/null || true
+launchctl unload "$LEGACY_PLIST" 2>/dev/null || true
+rm -f "$OLD_USER_PLIST"
+rm -rf "$OLD_DATA_APP_DIR/DeskBox.app" "$OLD_DATA_APP_DIR/deskbox"
 pkill -x PhoneBoxAgent 2>/dev/null || true
 pkill -x phonebox-agent 2>/dev/null || true
+pkill -x deskbox 2>/dev/null || true
 for _ in $(seq 1 20); do
-  if ! pgrep -x PhoneBoxAgent >/dev/null 2>&1 && ! pgrep -x phonebox-agent >/dev/null 2>&1; then
+  if ! pgrep -x PhoneBoxAgent >/dev/null 2>&1 && ! pgrep -x phonebox-agent >/dev/null 2>&1 && ! pgrep -x deskbox >/dev/null 2>&1; then
     break
   fi
   sleep 0.25
 done
 
-echo "==> Installing Rust binary to $BIN_DST"
-mkdir -p "$APP_DIR"
-install -m 755 "$BIN_SRC" "$BIN_DST.tmp"
-if security find-identity -v -p codesigning | grep -q "$SIGN_ID"; then
-  codesign --force --sign "$SIGN_ID" -i "$BUNDLE_ID" "$BIN_DST.tmp"
-else
-  codesign --force --sign - -i "$BUNDLE_ID" "$BIN_DST.tmp"
-fi
-mv -f "$BIN_DST.tmp" "$BIN_DST"
-
-if [ -f "$PLIST" ] && [ ! -f "$BACKUP" ]; then
-  echo "==> Backing up original .NET LaunchAgent plist to $BACKUP"
-  cp "$PLIST" "$BACKUP"
+if [ -f "$LEGACY_PLIST" ]; then
+  if [ ! -f "$LEGACY_BACKUP" ]; then
+    echo "==> Backing up legacy LaunchAgent plist to $LEGACY_BACKUP"
+    mkdir -p "$LEGACY_DATA_DIR"
+    cp "$LEGACY_PLIST" "$LEGACY_BACKUP"
+  fi
+  rm -f "$LEGACY_PLIST"
 fi
 
-echo "==> Updating $PLIST"
-python3 - "$PLIST" "$BACKUP" "$BIN_DST" <<'PY'
+echo "==> Packaging DeskBox.app bundle in $APP_BUNDLE"
+STAGE_PARENT="$(dirname "$APP_BUNDLE")"
+mkdir -p "$STAGE_PARENT"
+STAGE_BUNDLE="$STAGE_PARENT/.DeskBox.app.tmp"
+rm -rf "$STAGE_BUNDLE"
+mkdir -p \
+  "$STAGE_BUNDLE/Contents/MacOS" \
+  "$STAGE_BUNDLE/Contents/Resources" \
+  "$STAGE_BUNDLE/Contents/Library/LaunchAgents"
+install -m 755 "$BIN_SRC" "$STAGE_BUNDLE/Contents/MacOS/deskbox"
+
+if [ -f "$ICO_SRC" ] && command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
+  ICONSET_TMP="$(mktemp -d "${TMPDIR:-/tmp}/deskbox-iconset.XXXXXX")"
+  ICON_PNG="$ICONSET_TMP/base.png"
+  ICONSET_DIR="$ICONSET_TMP/DeskBox.iconset"
+  mkdir -p "$ICONSET_DIR"
+  if python3 - "$ICO_SRC" "$ICON_PNG" <<'PY'
+import pathlib, struct, sys
+ico = pathlib.Path(sys.argv[1]).read_bytes()
+if len(ico) < 6 or ico[2] != 1 or ico[3] != 0:
+    sys.exit(1)
+count = ico[4] | (ico[5] << 8)
+best, best_w = None, 0
+for i in range(count):
+    off = 6 + i * 16
+    if off + 16 > len(ico):
+        break
+    size, data_off = struct.unpack_from("<II", ico, off + 8)
+    if size >= 24 and data_off + size <= len(ico) and ico[data_off:data_off + 2] == b"\x89P":
+        w = struct.unpack_from(">I", ico, data_off + 16)[0]
+        if w > best_w:
+            best_w = w
+            best = ico[data_off:data_off + size]
+if not best:
+    sys.exit(1)
+pathlib.Path(sys.argv[2]).write_bytes(best)
+PY
+  then
+    for spec in "icon_16x16.png:16" "icon_16x16@2x.png:32" "icon_32x32.png:32" "icon_32x32@2x.png:64" "icon_128x128.png:128" "icon_128x128@2x.png:256" "icon_256x256.png:256" "icon_256x256@2x.png:512"; do
+      name="${spec%%:*}"
+      px="${spec##*:}"
+      sips -z "$px" "$px" "$ICON_PNG" --out "$ICONSET_DIR/$name" >/dev/null 2>&1 || true
+    done
+    iconutil -c icns "$ICONSET_DIR" -o "$STAGE_BUNDLE/Contents/Resources/DeskBox.icns" 2>/dev/null || true
+  fi
+  rm -rf "$ICONSET_TMP"
+fi
+
+python3 - "$STAGE_BUNDLE/Contents/Info.plist" "$STAGE_BUNDLE/Contents/Library/LaunchAgents/$AGENT_PLIST_NAME" "$BUNDLE_ID" "$AGENT_LABEL" "$VERSION" <<'PY'
 import pathlib, plistlib, sys
 
-plist_path = pathlib.Path(sys.argv[1])
-backup_path = pathlib.Path(sys.argv[2])
-bin_dst = sys.argv[3]
+info_path = pathlib.Path(sys.argv[1])
+agent_plist_path = pathlib.Path(sys.argv[2])
+bundle_id = sys.argv[3]
+agent_label = sys.argv[4]
+version = sys.argv[5]
 
-src = backup_path if backup_path.exists() else plist_path
-if src.exists():
-    with src.open("rb") as f:
-        data = plistlib.load(f)
-else:
-    data = {
-        "Label": "net.oxog.phonebox.agent",
-        "RunAtLoad": True,
-        "KeepAlive": {"SuccessfulExit": False},
-        "EnvironmentVariables": {
-            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        },
-    }
+info = {
+    "CFBundleDevelopmentRegion": "en",
+    "CFBundleExecutable": "deskbox",
+    "CFBundleIdentifier": bundle_id,
+    "CFBundleName": "DeskBox",
+    "CFBundleDisplayName": "DeskBox",
+    "CFBundleIconFile": "DeskBox",
+    "CFBundleInfoDictionaryVersion": "6.0",
+    "CFBundlePackageType": "APPL",
+    "CFBundleShortVersionString": version,
+    "CFBundleVersion": version,
+    "LSUIElement": True,
+    "LSMinimumSystemVersion": "13.0",
+    "NSHighResolutionCapable": True,
+}
+with info_path.open("wb") as f:
+    plistlib.dump(info, f, sort_keys=False)
 
-data["ProgramArguments"] = [bin_dst]
-env = dict(data.get("EnvironmentVariables") or {})
-env.pop("DOTNET_gcServer", None)
-env.pop("DOTNET_EnableDiagnostics", None)
-data["EnvironmentVariables"] = env
-
-plist_path.parent.mkdir(parents=True, exist_ok=True)
-with plist_path.open("wb") as f:
-    plistlib.dump(data, f, sort_keys=False)
+agent = {
+    "Label": agent_label,
+    "BundleProgram": "Contents/MacOS/deskbox",
+    "RunAtLoad": True,
+    "KeepAlive": {"SuccessfulExit": False},
+    "ProcessType": "Interactive",
+    "EnvironmentVariables": {
+        "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    },
+}
+with agent_plist_path.open("wb") as f:
+    plistlib.dump(agent, f, sort_keys=False)
 PY
 
-echo "==> Starting LaunchAgent $BUNDLE_ID"
-launchctl bootstrap "gui/$uid" "$PLIST" 2>/dev/null || launchctl load "$PLIST"
+if [ "$SIGN_ID" != "-" ] && security find-identity -v -p codesigning | grep -q "$SIGN_ID"; then
+  codesign --force --deep --sign "$SIGN_ID" "$STAGE_BUNDLE"
+else
+  codesign --force --deep --sign - "$STAGE_BUNDLE"
+fi
+
+rm -rf "$APP_BUNDLE"
+mv "$STAGE_BUNDLE" "$APP_BUNDLE"
+
+if [ -x "$LSREGISTER" ]; then
+  "$LSREGISTER" -f "$APP_BUNDLE" >/dev/null 2>&1 || true
+fi
+
+echo "==> Registering DeskBox background agent via SMAppService"
+"$BIN_DST" --register-agent "$AGENT_PLIST_NAME"
 
 for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8765/api/info >/dev/null 2>&1; then
@@ -93,7 +182,7 @@ for _ in $(seq 1 30); do
 done
 
 echo "==> Cutover complete:"
-codesign -dvvv "$BIN_DST" 2>&1 | grep -E "Executable|Identifier|Authority|TeamIdentifier"
-pgrep -fl phonebox-agent
+codesign -dvvv "$APP_BUNDLE" 2>&1 | grep -E "Executable|Identifier|Authority|TeamIdentifier"
+pgrep -fl deskbox
 curl -fsS http://127.0.0.1:8765/api/info
 echo ""

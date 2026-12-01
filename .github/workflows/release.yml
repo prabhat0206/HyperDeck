@@ -54,14 +54,14 @@ jobs:
 
       - name: Run release binary smoke test
         if: matrix.run_tests
-        run: python3 scripts/smoke-ci.py target/${{ matrix.target }}/release/phonebox-agent
+        run: python3 scripts/smoke-ci.py target/${{ matrix.target }}/release/deskbox
 
       - name: Code-sign binary
         env:
           SIGN_P12_B64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
           SIGN_P12_PW: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
         run: |
-          BIN="target/${{ matrix.target }}/release/phonebox-agent"
+          BIN="target/${{ matrix.target }}/release/deskbox"
           if [ -n "$SIGN_P12_B64" ] && [ -n "$SIGN_P12_PW" ]; then
             KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
             P12_FILE="$RUNNER_TEMP/cert.p12"
@@ -73,20 +73,20 @@ jobs:
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "temp-pw" "$KEYCHAIN"
             security list-keychains -d user -s "$KEYCHAIN" login.keychain
             SIGN_ID="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/1\)/ {print $2; exit}')"
-            codesign --force --keychain "$KEYCHAIN" --sign "$SIGN_ID" -i net.oxog.phonebox.agent "$BIN"
+            codesign --force --keychain "$KEYCHAIN" --sign "$SIGN_ID" -i com.prabhat.deskbox "$BIN"
             rm -f "$P12_FILE"
           else
-            codesign --force --sign - -i net.oxog.phonebox.agent "$BIN"
+            codesign --force --sign - -i com.prabhat.deskbox "$BIN"
           fi
 
       - name: Package release archive
         run: |
           STAGE="$RUNNER_TEMP/stage-${{ matrix.label }}"
           mkdir -p "$STAGE/scripts"
-          cp "target/${{ matrix.target }}/release/phonebox-agent" "$STAGE/"
+          cp "target/${{ matrix.target }}/release/deskbox" "$STAGE/"
           cp README.md LICENSE CONTRIBUTING.md "$STAGE/"
           cp scripts/install-macos.sh scripts/rollback-macos.sh "$STAGE/scripts/"
-          chmod +x "$STAGE/phonebox-agent" "$STAGE/scripts/"*.sh
+          chmod +x "$STAGE/deskbox" "$STAGE/scripts/"*.sh
           tar -C "$STAGE" -czf "deskbox-${{ matrix.label }}.tar.gz" .
 
       - name: Upload artifact

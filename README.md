@@ -22,13 +22,13 @@ It implements full HTTP, HTTPS/TLS, SSE, WebSocket, and ADB wire compatibility w
 
 | Crate | Responsibility |
 |---|---|
-| `pb-core` | Config schema/persistence, `PushStore`, `StateFrameCache`, ECDSA P-256 certificates, QR pairing, `RequestGate` security |
-| `pb-adb` | Persistent `127.0.0.1:5037` ADB multiplexer, `UsbKeyProvider` key/pin sync, `adb reverse`, wake/stay-awake management |
-| `pb-macos` | Native macOS FFI (`Mach`, `IOKit`/`AppleSMC`, `CoreAudio`, `CoreGraphics`, `libproc`, `NSPasteboard`, `AppKit` menu bar) |
-| `pb-integrations` | Discord local IPC, AI session/quota/GitHub monitors, AI approval hooks, `MediaMonitor`, Spotify PKCE, Plex |
-| `pb-bridge` | Phone clipboard bridge, `BridgeStream` (`Last-Event-ID` SSE), OTP detection, `UNUserNotificationCenter` helper |
-| `pb-extras` | `RuleEngine`, `ChargeGuard`, `ControlDeck`, OBS WS5, MQTT 3.1.1, Home Assistant, Docker, Calendar, Feeds, Photos, Cameras, Steam, Slack, Batteries, Stocks |
-| `pb-server` | `tokio` + `axum` + `rustls` daemon, embedded `settings.html` and `www/` panel assets, SSE/WebSocket handlers, CLI entry point |
+| `deskbox-core` | Config schema/persistence, `PushStore`, `StateFrameCache`, ECDSA P-256 certificates, QR pairing, `RequestGate` security |
+| `deskbox-adb` | Persistent `127.0.0.1:5037` ADB multiplexer, `UsbKeyProvider` key/pin sync, `adb reverse`, wake/stay-awake management |
+| `deskbox-macos` | Native macOS FFI (`Mach`, `IOKit`/`AppleSMC`, `CoreAudio`, `CoreGraphics`, `libproc`, `NSPasteboard`, `AppKit` menu bar) |
+| `deskbox-integrations` | Discord local IPC, AI session/quota/GitHub monitors, AI approval hooks, `MediaMonitor`, Spotify PKCE, Plex |
+| `deskbox-bridge` | Phone clipboard bridge, `BridgeStream` (`Last-Event-ID` SSE), OTP detection, `UNUserNotificationCenter` helper |
+| `deskbox-extras` | `RuleEngine`, `ChargeGuard`, `ControlDeck`, OBS WS5, MQTT 3.1.1, Home Assistant, Docker, Calendar, Feeds, Photos, Cameras, Steam, Slack, Batteries, Stocks |
+| `deskbox-server` | `tokio` + `axum` + `rustls` daemon, embedded `settings.html` and `www/` panel assets, SSE/WebSocket handlers, CLI entry point |
 
 ## Build & Run
 
@@ -42,15 +42,15 @@ cargo test --workspace
 cargo build --release
 
 # Run locally on default port 8765 (with optional --menu-bar)
-./target/release/phonebox-agent
+./target/release/deskbox
 ```
 
-### Installing as macOS `launchd` Agent
+### Installing as macOS App & Background Agent
 
-The helper scripts in `scripts/` install and code-sign the binary to `~/Library/Application Support/PhoneBox/app/phonebox-agent` while keeping any existing `.NET` `PhoneBoxAgent` and plist backup intact:
+The helper scripts in `scripts/` migrate any existing `~/Library/Application Support/PhoneBox/` config/certificates/data into `~/Library/Application Support/DeskBox/` non-destructively, package `/Applications/DeskBox.app` with an icon and `SMAppService` background agent (`com.prabhat.deskbox.agent`), and keep any original `.NET` `PhoneBoxAgent` and plist backup intact:
 
 ```sh
-# Build, sign, and cut over net.oxog.phonebox.agent LaunchAgent
+# Build, bundle, sign, and register DeskBox.app + SMAppService background agent
 ./scripts/install-macos.sh
 
 # Or install an already-built release binary
@@ -63,7 +63,7 @@ The helper scripts in `scripts/` install and code-sign the binary to `~/Library/
 ## Upstream Attribution
 
 DeskBox is a ground-up Rust rewrite of the desktop agent from **[ersinkoc/phonebox](https://github.com/ersinkoc/phonebox)** (MIT License, Copyright (c) 2026 Ersin KOÇ).
-The embedded web settings UI, panel widget assets (`crates/pb-server/assets/`), catalog definitions, and protocol specification originate from the upstream PhoneBox project so that DeskBox remains a drop-in replacement for the `PhoneBox` Android app.
+The embedded web settings UI, panel widget assets (`crates/deskbox-server/assets/`), catalog definitions, and protocol specification originate from the upstream PhoneBox project so that DeskBox remains a drop-in replacement for the `PhoneBox` Android app.
 
 ## Contributing & License
 

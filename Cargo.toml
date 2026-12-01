@@ -1,13 +1,13 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/pb-core",
-    "crates/pb-adb",
-    "crates/pb-macos",
-    "crates/pb-integrations",
-    "crates/pb-bridge",
-    "crates/pb-extras",
-    "crates/pb-server",
+    "crates/deskbox-core",
+    "crates/deskbox-adb",
+    "crates/deskbox-macos",
+    "crates/deskbox-integrations",
+    "crates/deskbox-bridge",
+    "crates/deskbox-extras",
+    "crates/deskbox-server",
 ]
 
 [workspace.package]
