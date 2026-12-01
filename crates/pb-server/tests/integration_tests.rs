@@ -62,7 +62,7 @@ use pb_server::listeners::{
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -782,29 +782,33 @@ async fn settings_redaction_conflict_note_push_and_sse_stream() {
 }
 
 #[test]
-fn live_user_config_and_cert_compatibility_check() {
-    let live_dir = Path::new("/Users/binaryartist/Library/Application Support/PhoneBox");
-    let cfg_path = live_dir.join("config.json");
-    let pfx_path = live_dir.join("lan-cert.pfx");
-    if cfg_path.exists() {
-        let raw = std::fs::read_to_string(&cfg_path).unwrap();
-        let parsed = parse_config_jsonc(&raw).unwrap();
-        let norm = normalize_config(parsed, None);
-        assert!(norm.discord.enabled);
-        assert!(norm.claude.share_session_titles);
-        assert!(norm.gentle_shell.sessions);
-        assert_eq!(norm.display.theme, "amoled");
-        assert!(norm.shortcuts.iter().any(|s| s.args.as_deref() == Some("-a Warp.app")));
-    }
-    if pfx_path.exists() {
-        let bytes = std::fs::read(&pfx_path).unwrap();
-        let cert = LanCertificate::from_pkcs12(&bytes).unwrap();
-        assert_eq!(
-            cert.fingerprint,
-            "d54f9c2f401c7f55617a8c6abc0a8b91d1365ed90c394e57197959c88f998dc6"
-        );
-        assert!(cert.rustls_config().is_ok());
-    }
+fn sample_jsonc_config_and_cert_compatibility_check() {
+    let raw = r#"// user comments allowed
+    {
+      "discord": { "enabled": true, },
+      "claude": { "shareSessionTitles": true },
+      "gentleShell": { "sessions": true },
+      "display": { "theme": "amoled" },
+      "shortcuts": [
+        { "id": "warp", "label": "Warp", "cmd": "open", "args": "-a Warp.app" }
+      ],
+    }"#;
+    let parsed = parse_config_jsonc(raw).unwrap();
+    let norm = normalize_config(parsed, None);
+    assert!(norm.discord.enabled);
+    assert!(norm.claude.share_session_titles);
+    assert!(norm.gentle_shell.sessions);
+    assert_eq!(norm.display.theme, "amoled");
+    assert!(norm
+        .shortcuts
+        .iter()
+        .any(|s| s.args.as_deref() == Some("-a Warp.app")));
+
+    let cert = LanCertificate::generate_self_signed().unwrap();
+    let pfx = cert.to_pkcs12().unwrap();
+    let loaded = LanCertificate::from_pkcs12(&pfx).unwrap();
+    assert_eq!(loaded.fingerprint, cert.fingerprint);
+    assert!(loaded.rustls_config().is_ok());
 }
 
 #[tokio::test]

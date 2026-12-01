@@ -921,7 +921,9 @@ mod tests {
         assert!(tot > 0);
         assert!(used > 0 && used <= tot);
         assert!(!read_disks().is_empty());
-        let gpus = read_ioaccelerator_gpus(mem_total as f64);
-        assert!(!gpus.is_empty());
+        // Headless CI macOS VMs may not expose an IOAccelerator device.
+        for g in read_ioaccelerator_gpus(mem_total as f64) {
+            assert!(!g.name.is_empty());
+        }
     }
 }
