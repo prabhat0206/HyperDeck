@@ -92,6 +92,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/apps", get(routes_macos::get_apps))
         .route("/api/apps/icon", get(routes_macos::get_apps_icon))
         .route("/api/apps/open", post(routes_macos::post_apps_open))
+        .route("/api/dock", get(routes_macos::get_dock))
+        .route("/api/dock/{action}", post(routes_macos::post_dock_action))
         .route("/api/volume", post(routes_macos::post_volume))
         .route("/api/run/{id}", post(routes_macos::post_run_shortcut))
         .route("/api/shortcuts/test", post(routes_macos::post_shortcuts_test))

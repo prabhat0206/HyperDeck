@@ -853,7 +853,6 @@ impl ControlDeck {
         {
             let snap = self.audio.snapshot();
             let list = AudioControl::list_devices();
-            let mic_muted = AudioControl::mic_muted().unwrap_or(false);
             let mut devices = Vec::new();
             let mut defaults = HashMap::new();
             for dev in &list {
@@ -866,11 +865,15 @@ impl ControlDeck {
                         name: dev.name.clone(),
                         direction: "input".to_string(),
                         default: dev.is_default,
-                        volume: 100,
-                        muted: if dev.is_default { mic_muted } else { false },
+                        volume: dev.volume,
+                        muted: if dev.is_default {
+                            AudioControl::mic_muted().unwrap_or(dev.muted)
+                        } else {
+                            dev.muted
+                        },
                         peak: 0.0,
                         channels: 1,
-                        can_control: dev.is_default,
+                        can_control: dev.can_control,
                         channel_volumes: None,
                     });
                 } else {
@@ -880,9 +883,9 @@ impl ControlDeck {
                     let (vol, muted, can_ctrl) = if dev.is_default {
                         snap.as_ref()
                             .map(|s| (s.volume, s.muted, s.can_control))
-                            .unwrap_or((50, false, false))
+                            .unwrap_or((dev.volume, dev.muted, dev.can_control))
                     } else {
-                        (50, false, false)
+                        (dev.volume, dev.muted, dev.can_control)
                     };
                     devices.push(DeckDevice {
                         id: dev.id.clone(),
@@ -960,34 +963,37 @@ impl ControlDeck {
     }
 
     fn set_device(&self, id: &str, volume: Option<i32>, muted: Option<bool>) -> bool {
+        self.set_device_dir(id, None, volume, muted)
+    }
+
+    fn set_device_dir(
+        &self,
+        id: &str,
+        direction: Option<&str>,
+        volume: Option<i32>,
+        muted: Option<bool>,
+    ) -> bool {
         #[cfg(target_os = "macos")]
         {
             let audio_snap = self.cached_audio();
-            let Some(dev) = audio_snap.devices.iter().find(|d| d.id == id) else {
+            let dir_hint = parse_direction_hint(direction);
+            let dev = audio_snap.devices.iter().find(|d| {
+                d.id == id
+                    && dir_hint.is_none_or(|is_in| (d.direction == "input") == is_in)
+            });
+            let Some(dev) = dev else {
                 return false;
             };
-            if dev.direction == "input" {
-                if !dev.default {
-                    return false;
-                }
-                return muted.is_some_and(AudioControl::set_mic_muted);
-            }
-            if !dev.default {
-                return false;
-            }
-            let mut ok = true;
-            if let Some(v) = volume {
-                ok &= self.audio.set_volume(v);
-            }
-            if let Some(m) = muted {
-                ok &= self.audio.set_muted(m);
-            }
+            let is_input = dir_hint.unwrap_or_else(|| dev.direction == "input");
+            let ok = self
+                .audio
+                .set_device_state(id, Some(is_input), volume, muted);
             self.invalidate();
             ok
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (id, volume, muted);
+            let _ = (id, direction, volume, muted);
             false
         }
     }
@@ -1004,6 +1010,9 @@ impl ControlDeck {
             });
             let ok = AudioControl::set_default_device(id, is_input);
             self.invalidate();
+            if ok && !is_input {
+                self.audio.refresh_after_switch();
+            }
             ok
         }
         #[cfg(not(target_os = "macos"))]
@@ -1243,11 +1252,13 @@ impl ControlDeck {
         self.tasks.output(id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn act(
         &self,
         kind: &str,
         id: Option<&str>,
         op: Option<&str>,
+        direction: Option<&str>,
         value: Option<i32>,
         muted: Option<bool>,
         lease: Option<&str>,
@@ -1263,21 +1274,25 @@ impl ControlDeck {
                     return DeckResult::err("Choose a volume or mute state");
                 }
                 let a = self.cached_audio();
-                if !a.devices.iter().any(|d| d.id == id && d.can_control)
-                    || value.is_some_and(|v| !(0..=100).contains(&v))
+                let dir_hint = parse_direction_hint(direction);
+                if !a.devices.iter().any(|d| {
+                    d.id == id
+                        && d.can_control
+                        && dir_hint.is_none_or(|is_in| (d.direction == "input") == is_in)
+                }) || value.is_some_and(|v| !(0..=100).contains(&v))
                 {
                     return DeckResult::err("Audio device is unavailable");
                 }
                 let ok = if muted.is_some() {
                     let _g = self.ptt_gate.lock().unwrap();
-                    let ok = self.set_device(id, value, muted);
+                    let ok = self.set_device_dir(id, direction, value, muted);
                     if ok {
                         self.panic_pending.lock().unwrap().remove(id);
                         self.mics_to_reopen.lock().unwrap().remove(id);
                     }
                     ok
                 } else {
-                    self.set_device(id, value, muted)
+                    self.set_device_dir(id, direction, value, muted)
                 };
                 self.invalidate();
                 DeckResult {
@@ -1292,7 +1307,8 @@ impl ControlDeck {
                 if !matches!(op, "" | "all" | "media" | "communications" | "console") {
                     return DeckResult::err("Unknown audio role");
                 }
-                let ok = self.set_default_device(id, None);
+                let is_input_hint = parse_direction_hint(direction);
+                let ok = self.set_default_device(id, is_input_hint);
                 DeckResult {
                     ok,
                     error: (!ok).then(|| "Audio device is unavailable".to_string()),
@@ -2352,6 +2368,14 @@ async fn send_osc(endpoint: &str, address: &str, value: i32) -> Result<(), Strin
     Ok(())
 }
 
+pub fn parse_direction_hint(direction: Option<&str>) -> Option<bool> {
+    match direction.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(d) if d.eq_ignore_ascii_case("input") => Some(true),
+        Some(d) if d.eq_ignore_ascii_case("output") => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2365,5 +2389,9 @@ mod tests {
         let pc = PowerConfirmations::default();
         let nonce = pc.arm("sleep").unwrap();
         assert!(!pc.consume(&nonce, "sleep")); // < 1500ms rejected
+
+        assert_eq!(parse_direction_hint(Some("input")), Some(true));
+        assert_eq!(parse_direction_hint(Some("OUTPUT")), Some(false));
+        assert_eq!(parse_direction_hint(None), None);
     }
 }

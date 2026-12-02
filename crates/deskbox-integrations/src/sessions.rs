@@ -1,7 +1,7 @@
 use base64::Engine as _;
-use chrono::DateTime;
+use chrono::{DateTime, NaiveDateTime};
 use deskbox_core::config::{
-    ClaudeCredentialDir, ConfigStore, GentleShellConfig, PiConfig, WorkBuddyConfig,
+    ClaudeCredentialDir, ConfigStore, GentleShellConfig, PiConfig, WarpConfig, WorkBuddyConfig,
 };
 use deskbox_core::paths::now_unix_ms;
 use deskbox_core::traits::ProcessSessionLookup;
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::Notify;
 
 use crate::claude_transcript::{ClaudeTranscript, WorkBuddyNames};
-use crate::tool_process::{home_dir, is_pid_alive, pid_start_time_ms};
+use crate::tool_process::{find_tool, home_dir, is_pid_alive, pid_start_time_ms, run_tool};
 
 pub const MAX_TITLE_CHARS: usize = 200;
 const TITLE_TAIL_BYTES: usize = 512 * 1024;
@@ -40,6 +40,9 @@ const AGY_MAX_CLI_HISTORY_BYTES: usize = 256 * 1024;
 const AGY_MAX_READ_BYTES: usize = 2 * 1024 * 1024;
 const AGY_MAX_PROJECT_CHARS: usize = 100;
 const AGY_MAX_META_CHARS: usize = 80;
+const WARP_OZ_REFRESH_SECS: u64 = 15;
+const WARP_ACTIVE_GRACE_MS: i64 = 25_000;
+const WARP_MAX_SESSIONS: usize = 25;
 const CURSOR_ROLE_INIT_BYTES: usize = 8192;
 const CURSOR_ROLE_MAX_BYTES: usize = 1024 * 1024;
 
@@ -475,6 +478,23 @@ struct AgyDetails {
 }
 
 #[derive(Clone, Default)]
+struct OzRunRecord {
+    run_id: String,
+    conversation_id: Option<String>,
+    state: String,
+    execution_location: String,
+    source: String,
+    title: Option<String>,
+    created_at_ms: i64,
+    updated_at_ms: i64,
+    model: Option<String>,
+    total_tokens: Option<i64>,
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    cached_input_tokens: Option<i64>,
+}
+
+#[derive(Clone, Default)]
 struct PublishedSessions {
     sessions: Vec<AgentSession>,
     extra_dirs: HashMap<String, PathBuf>,
@@ -501,6 +521,8 @@ struct SessionCaches {
     agy_annotations: HashMap<PathBuf, AgyAnnotation>,
     agy_details: HashMap<PathBuf, (Option<SystemTime>, u64, AgyDetails)>,
     agy_cli_history: Option<(PathBuf, Option<SystemTime>, u64, Instant, HashMap<String, String>)>,
+    warp_oz_cache: Option<(Instant, Vec<OzRunRecord>)>,
+    warp_oz_inflight: bool,
 }
 
 impl Default for SessionCaches {
@@ -526,6 +548,8 @@ impl Default for SessionCaches {
             agy_annotations: HashMap::new(),
             agy_details: HashMap::new(),
             agy_cli_history: None,
+            warp_oz_cache: None,
+            warp_oz_inflight: false,
         }
     }
 }
@@ -534,7 +558,7 @@ pub struct SessionMonitor {
     config: ConfigStore,
     http: reqwest::Client,
     pub_state: RwLock<PublishedSessions>,
-    caches: Mutex<SessionCaches>,
+    caches: Arc<Mutex<SessionCaches>>,
     shutdown: Arc<Notify>,
 }
 
@@ -549,7 +573,7 @@ impl SessionMonitor {
             config,
             http,
             pub_state: RwLock::new(PublishedSessions::default()),
-            caches: Mutex::new(SessionCaches::default()),
+            caches: Arc::new(Mutex::new(SessionCaches::default())),
             shutdown: Arc::new(Notify::new()),
         })
     }
@@ -579,12 +603,16 @@ impl SessionMonitor {
         if !cfg.work_buddy.sessions {
             all.retain(|s| s.tool != "workbuddy");
         }
+        if !cfg.warp.sessions {
+            all.retain(|s| s.tool != "warp");
+        }
         let claude = cfg.claude.share_session_titles;
         let opencode = cfg.open_code.share_session_titles;
         let antigravity = cfg.antigravity.share_session_titles;
         let pi = cfg.pi.share_session_titles;
         let gentle_shell = cfg.gentle_shell.share_session_titles;
-        if claude && opencode && antigravity && pi && gentle_shell {
+        let warp = cfg.warp.share_session_titles;
+        if claude && opencode && antigravity && pi && gentle_shell && warp {
             return all;
         }
         for s in &mut all {
@@ -600,6 +628,7 @@ impl SessionMonitor {
                     "antigravity" if !antigravity => s.title = None,
                     "pi" if !pi => s.title = None,
                     "gentle-shell" if !gentle_shell => s.title = None,
+                    "warp" if !warp => s.title = None,
                     _ => {}
                 }
             }
@@ -631,6 +660,7 @@ impl SessionMonitor {
         let gs_cfg = cfg.gentle_shell.clone();
         let agy_on = cfg.antigravity.sessions;
         let agy_titles = cfg.antigravity.share_session_titles;
+        let warp_cfg = cfg.warp.clone();
 
         let mut list = Vec::new();
         let mut extra_dirs = HashMap::new();
@@ -667,6 +697,11 @@ impl SessionMonitor {
             list.extend(self.read_antigravity(None, agy_titles));
         } else {
             self.clear_antigravity_cache();
+        }
+        if warp_cfg.sessions {
+            list.extend(self.read_warp(&warp_cfg).await);
+        } else {
+            self.clear_warp_cache();
         }
 
         let claude_ids: Vec<String> = list
@@ -3430,6 +3465,532 @@ impl SessionMonitor {
         d.read_offset = start + last_nl as u64 + 1;
         d
     }
+
+    // ---- Warp / Oz
+
+    pub fn warp_db_path(home_override: Option<&Path>) -> PathBuf {
+        let home = home_override
+            .map(Path::to_path_buf)
+            .unwrap_or_else(home_dir);
+        home.join("Library/Group Containers/2BBY89MBSN.dev.warp/Library/Application Support/dev.warp.Warp-Stable/warp.sqlite")
+    }
+
+    fn clear_warp_cache(&self) {
+        self.caches.lock().unwrap().warp_oz_cache = None;
+    }
+
+    async fn read_warp(&self, cfg: &WarpConfig) -> Vec<AgentSession> {
+        let db_path = Self::warp_db_path(None);
+        let sqlite_rows = if db_path.is_file() {
+            let sqlite_bin = find_tool("sqlite3")
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "/usr/bin/sqlite3".to_string());
+            let summary_col = if cfg.share_session_titles {
+                "ac.summary"
+            } else {
+                "NULL"
+            };
+            let query = format!(
+                "SELECT ac.conversation_id AS conversation_id, \
+                 ac.last_modified_at AS last_modified_at, \
+                 {summary_col} AS summary, \
+                 json_extract(ac.conversation_data, '$.run_id') AS run_id, \
+                 q.working_directory AS working_directory, \
+                 q.output_status AS output_status, \
+                 q.model_id AS model_id, \
+                 q.coding_model_id AS coding_model_id, \
+                 q.start_ts AS start_ts \
+                 FROM agent_conversations ac \
+                 LEFT JOIN ai_queries q ON q.id = (\
+                   SELECT q2.id FROM ai_queries q2 \
+                   WHERE q2.conversation_id = ac.conversation_id \
+                   ORDER BY q2.id DESC LIMIT 1\
+                 ) \
+                 WHERE ac.last_modified_at >= datetime('now', '-7 days') \
+                 ORDER BY ac.last_modified_at DESC LIMIT {WARP_MAX_SESSIONS};"
+            );
+            let db_str = db_path.to_string_lossy().into_owned();
+            run_tool(
+                &sqlite_bin,
+                &["-readonly", "-json", &db_str, &query],
+                Duration::from_secs(3),
+                None,
+                &[],
+            )
+            .await
+            .ok()
+            .filter(|r| r.exit_code == 0)
+            .map(|r| r.output)
+            .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let oz_runs = self.read_oz_runs_cached().await;
+        Self::merge_warp_sessions(
+            &sqlite_rows,
+            &oz_runs,
+            cfg.share_session_titles,
+            cfg.include_cloud_runs,
+            now_unix_ms(),
+        )
+    }
+
+    async fn read_oz_runs_cached(&self) -> Vec<OzRunRecord> {
+        let (cached_rows, should_spawn) = {
+            let mut c = self.caches.lock().unwrap();
+            let stale = c
+                .warp_oz_cache
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(WARP_OZ_REFRESH_SECS));
+            let spawn = stale && !c.warp_oz_inflight;
+            if spawn {
+                c.warp_oz_inflight = true;
+            }
+            (
+                c.warp_oz_cache
+                    .as_ref()
+                    .map(|(_, rows)| rows.clone())
+                    .unwrap_or_default(),
+                spawn,
+            )
+        };
+        if should_spawn {
+            let caches = self.caches.clone();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    let next = match find_tool("oz") {
+                        Some(oz_bin) => {
+                            let oz_str = oz_bin.to_string_lossy().into_owned();
+                            match run_tool(
+                                &oz_str,
+                                &["run", "list", "--limit", "15", "--output-format", "json"],
+                                Duration::from_secs(10),
+                                None,
+                                &[],
+                            )
+                            .await
+                            {
+                                Ok(out) if out.exit_code == 0 => {
+                                    Some(Self::parse_oz_runs_json(&out.output))
+                                }
+                                _ => None,
+                            }
+                        }
+                        None => Some(Vec::new()),
+                    };
+                    let mut c = caches.lock().unwrap();
+                    c.warp_oz_inflight = false;
+                    if let Some(rows) = next {
+                        c.warp_oz_cache = Some((Instant::now(), rows));
+                    } else if let Some((_, existing)) = c.warp_oz_cache.take() {
+                        // Back off failed refreshes by bumping timestamp while preserving stale rows.
+                        c.warp_oz_cache = Some((Instant::now(), existing));
+                    } else {
+                        c.warp_oz_cache = Some((Instant::now(), Vec::new()));
+                    }
+                });
+            } else {
+                self.caches.lock().unwrap().warp_oz_inflight = false;
+            }
+        }
+        cached_rows
+    }
+
+    fn parse_oz_runs_json(raw: &str) -> Vec<OzRunRecord> {
+        let Ok(doc) = serde_json::from_str::<Value>(raw) else {
+            return Vec::new();
+        };
+        let Some(runs) = doc.get("runs").and_then(|v| v.as_array()) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for run in runs {
+            let Some(obj) = run.as_object() else {
+                continue;
+            };
+            let Some(run_id) = obj
+                .get("run_id")
+                .or_else(|| obj.get("agent_id"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let conversation_id = obj
+                .get("conversation_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let state = obj
+                .get("state")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_uppercase();
+            let execution_location = obj
+                .get("execution_location")
+                .and_then(|v| v.as_str())
+                .unwrap_or("LOCAL")
+                .trim()
+                .to_ascii_uppercase();
+            let source = obj
+                .get("source")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_uppercase();
+            let title = obj
+                .get("title")
+                .and_then(|v| v.as_str())
+                .and_then(sanitize_title);
+            let created_at_ms = obj
+                .get("created_at")
+                .and_then(|v| v.as_str())
+                .and_then(warp_ts_ms)
+                .unwrap_or(0);
+            let updated_at_ms = obj
+                .get("updated_at")
+                .and_then(|v| v.as_str())
+                .and_then(warp_ts_ms)
+                .unwrap_or(created_at_ms);
+
+            let usage = obj.get("request_usage").and_then(|v| v.as_object());
+            let total_tokens = usage
+                .and_then(|u| u.get("total_tokens"))
+                .and_then(|v| v.as_i64())
+                .filter(|&n| n > 0);
+            let mut input_sum = 0i64;
+            let mut cache_sum = 0i64;
+            let mut output_sum = 0i64;
+            let mut saw_usage_breakdown = false;
+            if let Some(by_cat) = usage
+                .and_then(|u| u.get("usage_by_category"))
+                .and_then(|v| v.as_object())
+            {
+                for cat_val in by_cat.values() {
+                    let Some(cat_obj) = cat_val.as_object() else {
+                        continue;
+                    };
+                    for bucket_key in ["byok_inference_usage", "warp_inference_usage", "inference_usage"] {
+                        if let Some(models_map) =
+                            cat_obj.get(bucket_key).and_then(|v| v.as_object())
+                        {
+                            for model_val in models_map.values() {
+                                if let Some(tc) =
+                                    model_val.get("token_count").and_then(|v| v.as_object())
+                                {
+                                    saw_usage_breakdown = true;
+                                    input_sum +=
+                                        tc.get("input").and_then(|v| v.as_i64()).unwrap_or(0);
+                                    cache_sum += tc
+                                        .get("input_cache_read")
+                                        .and_then(|v| v.as_i64())
+                                        .unwrap_or(0);
+                                    output_sum +=
+                                        tc.get("output").and_then(|v| v.as_i64()).unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let primary_model = obj
+                .get("model_id")
+                .and_then(|v| v.as_str())
+                .and_then(|s| sanitize_label(s, AGY_MAX_META_CHARS))
+                .or_else(|| {
+                    usage
+                        .and_then(|u| u.get("model_token_usage"))
+                        .and_then(|v| v.as_array())
+                        .and_then(|arr| {
+                            arr.iter()
+                                .filter(|m| {
+                                    m.get("tokens_by_category")
+                                        .and_then(|c| c.get("primary_agent"))
+                                        .is_some()
+                                })
+                                .max_by_key(|m| {
+                                    m.get("total_tokens").and_then(|v| v.as_i64()).unwrap_or(0)
+                                })
+                                .or_else(|| arr.first())
+                        })
+                        .and_then(|m| m.get("model_id"))
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| sanitize_label(s, AGY_MAX_META_CHARS))
+                });
+
+            out.push(OzRunRecord {
+                run_id: run_id.to_string(),
+                conversation_id,
+                state,
+                execution_location,
+                source,
+                title,
+                created_at_ms,
+                updated_at_ms,
+                model: primary_model,
+                total_tokens,
+                input_tokens: saw_usage_breakdown.then_some(input_sum),
+                output_tokens: saw_usage_breakdown.then_some(output_sum),
+                cached_input_tokens: saw_usage_breakdown.then_some(cache_sum),
+            });
+        }
+        out
+    }
+
+    fn merge_warp_sessions(
+        sqlite_json: &str,
+        oz_runs: &[OzRunRecord],
+        share_titles: bool,
+        include_cloud_runs: bool,
+        now_ms: i64,
+    ) -> Vec<AgentSession> {
+        let mut by_conv: HashMap<String, &OzRunRecord> = HashMap::new();
+        let mut by_run: HashMap<String, &OzRunRecord> = HashMap::new();
+        for run in oz_runs {
+            if let Some(ref cid) = run.conversation_id {
+                by_conv
+                    .entry(cid.clone())
+                    .and_modify(|cur| {
+                        if run.updated_at_ms > cur.updated_at_ms {
+                            *cur = run;
+                        }
+                    })
+                    .or_insert(run);
+            }
+            by_run.insert(run.run_id.clone(), run);
+        }
+
+        let mut out = Vec::new();
+        let mut seen_runs: HashSet<String> = HashSet::new();
+        let mut seen_convs: HashSet<String> = HashSet::new();
+
+        if let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(sqlite_json) {
+            for row in rows {
+                let Some(obj) = row.as_object() else {
+                    continue;
+                };
+                let Some(conv_id) = obj
+                    .get("conversation_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                if !seen_convs.insert(conv_id.to_string()) {
+                    continue;
+                }
+                let run_id = obj
+                    .get("run_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let oz = run_id
+                    .and_then(|rid| by_run.get(rid).copied())
+                    .or_else(|| by_conv.get(conv_id).copied());
+                if let Some(r) = oz {
+                    seen_runs.insert(r.run_id.clone());
+                }
+
+                let modified_ms = obj
+                    .get("last_modified_at")
+                    .and_then(|v| v.as_str())
+                    .and_then(warp_ts_ms)
+                    .unwrap_or(0);
+                let start_ms = obj
+                    .get("start_ts")
+                    .and_then(|v| v.as_str())
+                    .and_then(warp_ts_ms)
+                    .unwrap_or(modified_ms);
+                let since = oz
+                    .map(|r| r.updated_at_ms.max(modified_ms))
+                    .unwrap_or(modified_ms)
+                    .max(start_ms);
+                let started_at = oz
+                    .filter(|r| r.created_at_ms > 0)
+                    .map(|r| r.created_at_ms)
+                    .unwrap_or(start_ms);
+
+                let cwd = obj
+                    .get("working_directory")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("");
+                let project = if cwd.is_empty() {
+                    "Warp".to_string()
+                } else {
+                    let b = basename(cwd);
+                    if b.is_empty() { "Warp".to_string() } else { b }
+                };
+
+                let raw_status = obj
+                    .get("output_status")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().trim_matches('"').to_ascii_lowercase())
+                    .unwrap_or_default();
+
+                let (status, waiting_for, outcome) = if let Some(r) = oz {
+                    let sqlite_newer_than_oz = modified_ms > r.updated_at_ms + 3_000;
+                    let recently_modified =
+                        now_ms - modified_ms >= 0 && now_ms - modified_ms <= WARP_ACTIVE_GRACE_MS;
+                    match r.state.as_str() {
+                        "IN_PROGRESS" => ("busy".to_string(), None, None),
+                        "BLOCKED" => ("waiting".to_string(), Some("input".to_string()), None),
+                        _ if raw_status == "pending" => ("busy".to_string(), None, None),
+                        _ if recently_modified => ("busy".to_string(), None, None),
+                        _ if sqlite_newer_than_oz => {
+                            ("idle".to_string(), None, Some("completed".to_string()))
+                        }
+                        "FAILED" | "ERRORED" => {
+                            ("failed".to_string(), None, Some("failed".to_string()))
+                        }
+                        "SUCCEEDED" => ("idle".to_string(), None, Some("completed".to_string())),
+                        "CANCELLED" => ("stopped".to_string(), None, Some("aborted".to_string())),
+                        _ => ("idle".to_string(), None, None),
+                    }
+                } else {
+                    match raw_status.as_str() {
+                        "pending" => ("busy".to_string(), None, None),
+                        "failed" => ("failed".to_string(), None, Some("failed".to_string())),
+                        "cancelled" => ("stopped".to_string(), None, Some("aborted".to_string())),
+                        _ if now_ms - modified_ms >= 0
+                            && now_ms - modified_ms <= WARP_ACTIVE_GRACE_MS
+                            && modified_ms > start_ms =>
+                        {
+                            ("busy".to_string(), None, None)
+                        }
+                        "completed" => ("idle".to_string(), None, Some("completed".to_string())),
+                        _ => ("idle".to_string(), None, None),
+                    }
+                };
+
+                let sql_model = obj
+                    .get("coding_model_id")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        obj.get("model_id")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                    })
+                    .and_then(|s| sanitize_label(s, AGY_MAX_META_CHARS));
+                let model = oz.and_then(|r| r.model.clone()).or(sql_model);
+
+                let raw_summary = obj
+                    .get("summary")
+                    .and_then(|v| v.as_str())
+                    .and_then(sanitize_title);
+                let oz_title = oz.and_then(|r| r.title.clone());
+                let title = if share_titles {
+                    oz_title.or(raw_summary)
+                } else {
+                    None
+                };
+
+                let short = OpenCodeSessions::short_id(conv_id);
+                let name = title.clone().unwrap_or_else(|| {
+                    if project != "Warp" {
+                        project.clone()
+                    } else {
+                        format!("Warp {}", short)
+                    }
+                });
+
+                let mut s = AgentSession::minimal(
+                    format!("warp:{}", conv_id),
+                    "warp",
+                    name,
+                    project,
+                    status,
+                    waiting_for,
+                    since,
+                    started_at,
+                );
+                s.model = model;
+                s.outcome = outcome;
+                s.title = title;
+                if let Some(r) = oz {
+                    s.total_tokens = r.total_tokens;
+                    s.input_tokens = r.input_tokens;
+                    s.output_tokens = r.output_tokens;
+                    s.cached_input_tokens = r.cached_input_tokens;
+                }
+                if s.status == "busy" {
+                    s.turn_started_at = Some(since);
+                }
+                out.push(s);
+            }
+        }
+
+        if include_cloud_runs {
+            for run in oz_runs {
+                if seen_runs.contains(&run.run_id) {
+                    continue;
+                }
+                if let Some(ref cid) = run.conversation_id {
+                    if seen_convs.contains(cid) {
+                        continue;
+                    }
+                }
+                let is_remote = run.execution_location == "REMOTE" || run.source != "LOCAL";
+                if !is_remote {
+                    continue;
+                }
+                let (status, waiting_for, outcome) = match run.state.as_str() {
+                    "IN_PROGRESS" => ("busy".to_string(), None, None),
+                    "BLOCKED" => ("waiting".to_string(), Some("input".to_string()), None),
+                    "FAILED" | "ERRORED" => {
+                        ("failed".to_string(), None, Some("failed".to_string()))
+                    }
+                    "CANCELLED" => ("stopped".to_string(), None, Some("aborted".to_string())),
+                    "SUCCEEDED" => ("idle".to_string(), None, Some("completed".to_string())),
+                    _ => ("idle".to_string(), None, None),
+                };
+                let short = OpenCodeSessions::short_id(&run.run_id);
+                let title = if share_titles {
+                    run.title.clone()
+                } else {
+                    None
+                };
+                let project = if run.execution_location == "REMOTE" {
+                    "Oz Cloud".to_string()
+                } else {
+                    format!("Oz {}", run.source.to_ascii_lowercase())
+                };
+                let name = title.clone().unwrap_or_else(|| format!("Oz {}", short));
+                let mut s = AgentSession::minimal(
+                    format!("warp:run:{}", run.run_id),
+                    "warp",
+                    name,
+                    project,
+                    status,
+                    waiting_for,
+                    run.updated_at_ms,
+                    run.created_at_ms,
+                );
+                s.model = run.model.clone();
+                s.outcome = outcome;
+                s.title = title;
+                s.total_tokens = run.total_tokens;
+                s.input_tokens = run.input_tokens;
+                s.output_tokens = run.output_tokens;
+                s.cached_input_tokens = run.cached_input_tokens;
+                if s.status == "busy" {
+                    s.turn_started_at = Some(run.updated_at_ms);
+                }
+                out.push(s);
+            }
+        }
+
+        out.sort_by(|a, b| b.since.cmp(&a.since));
+        out.truncate(WARP_MAX_SESSIONS);
+        out
+    }
 }
 
 impl ProcessSessionLookup for SessionMonitor {
@@ -3521,6 +4082,17 @@ fn iso_ms(s: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(s)
         .ok()
         .map(|d| d.timestamp_millis())
+}
+
+fn warp_ts_ms(s: &str) -> Option<i64> {
+    let trimmed = s.trim();
+    if let Some(ms) = iso_ms(trimmed) {
+        return Some(ms);
+    }
+    NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f")
+        .or_else(|_| NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S"))
+        .ok()
+        .map(|dt| dt.and_utc().timestamp_millis())
 }
 
 fn system_time_ms(t: SystemTime) -> i64 {
@@ -3777,6 +4349,94 @@ mod tests {
         assert_eq!(oc_on[0].name, "Refactor UI");
         assert_eq!(oc_on[0].title.as_deref(), Some("Refactor UI"));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn warp_sqlite_and_oz_runs_parser_and_privacy_gate() {
+        let sql_json = r#"[
+            {
+                "conversation_id": "conv-123456",
+                "last_modified_at": "2026-12-02 08:20:00",
+                "summary": "Build DeskBox Warp monitor",
+                "run_id": "run-abc",
+                "working_directory": "/Volumes/Drive/Codes/deskbox",
+                "output_status": "\"Completed\"",
+                "model_id": "gemini-4-hydrogen-xhigh",
+                "coding_model_id": "",
+                "start_ts": "2026-12-02 08:10:00.123456"
+            }
+        ]"#;
+        let oz_json = r#"{
+            "runs": [
+                {
+                    "run_id": "run-abc",
+                    "conversation_id": "conv-123456",
+                    "state": "IN_PROGRESS",
+                    "source": "LOCAL",
+                    "execution_location": "LOCAL",
+                    "title": "Oz Title",
+                    "created_at": "2026-12-02T08:10:00Z",
+                    "updated_at": "2026-12-02T08:21:00Z",
+                    "request_usage": {
+                        "total_tokens": 1200,
+                        "model_token_usage": [
+                            { "model_id": "gemini-4-hydrogen-xhigh", "total_tokens": 1200, "tokens_by_category": { "primary_agent": 1200 } }
+                        ],
+                        "usage_by_category": {
+                            "primary_agent": {
+                                "byok_inference_usage": {
+                                    "gemini-4": { "token_count": { "input": 800, "input_cache_read": 300, "output": 100 } }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "run_id": "run-cloud-1",
+                    "state": "BLOCKED",
+                    "source": "SLACK",
+                    "execution_location": "REMOTE",
+                    "title": "Fix CI on Slack",
+                    "created_at": "2026-12-02T08:15:00Z",
+                    "updated_at": "2026-12-02T08:22:00Z"
+                }
+            ]
+        }"#;
+        let oz_runs = SessionMonitor::parse_oz_runs_json(oz_json);
+        assert_eq!(oz_runs.len(), 2);
+
+        // Local + title off + cloud off
+        let local_only = SessionMonitor::merge_warp_sessions(sql_json, &oz_runs, false, false, 0);
+        assert_eq!(local_only.len(), 1);
+        assert_eq!(local_only[0].tool, "warp");
+        assert_eq!(local_only[0].project, "deskbox");
+        assert_eq!(local_only[0].status, "busy");
+        assert_eq!(local_only[0].title, None);
+        assert_eq!(local_only[0].total_tokens, Some(1200));
+        assert_eq!(local_only[0].input_tokens, Some(800));
+        assert_eq!(local_only[0].cached_input_tokens, Some(300));
+        assert_eq!(local_only[0].output_tokens, Some(100));
+
+        // Title on + cloud on
+        let with_cloud = SessionMonitor::merge_warp_sessions(sql_json, &oz_runs, true, true, 0);
+        assert_eq!(with_cloud.len(), 2);
+        assert_eq!(with_cloud[0].status, "waiting");
+        assert_eq!(with_cloud[0].waiting_for.as_deref(), Some("input"));
+        assert_eq!(with_cloud[0].title.as_deref(), Some("Fix CI on Slack"));
+        assert_eq!(with_cloud[1].title.as_deref(), Some("Oz Title"));
+
+        // Dynamic shown() gate
+        let dir = std::env::temp_dir().join(format!("pb_warp_gate_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = test_store(&dir, r#"{"warp":{"sessions":true,"shareSessionTitles":false}}"#);
+        let mon = SessionMonitor::new(store.clone());
+        mon.set_sessions_for_test(with_cloud);
+        let masked = mon.snapshot();
+        assert_eq!(masked.len(), 2);
+        assert!(masked.iter().all(|s| s.title.is_none()));
+        store.save(r#"{"warp":{"sessions":false}}"#, None).unwrap();
+        assert!(mon.snapshot().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

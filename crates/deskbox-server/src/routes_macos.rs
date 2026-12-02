@@ -7,6 +7,7 @@ use axum::Json;
 use deskbox_core::config::Shortcut;
 use deskbox_core::helpers::{check_shortcut_value, ValueRateGate};
 use deskbox_core::traits::KillResult;
+use deskbox_macos::dock::MacDock;
 use deskbox_macos::input::{MacMouse, TrackpadHandler, TrackpadPayload};
 use deskbox_macos::shortcuts::hint_or_generic_error;
 use serde::Deserialize;
@@ -155,6 +156,66 @@ pub async fn post_apps_open(State(state): State<AppState>, Query(q): Query<AppId
             Json(serde_json::json!({ "error": error })),
         )
             .into_response(),
+    }
+}
+
+pub async fn get_dock(State(state): State<AppState>) -> Response {
+    let cfg = state.cfg.get();
+    let apps = state.apps.clone();
+    let snap = tokio::task::spawn_blocking(move || MacDock::snapshot(&cfg, &apps))
+        .await
+        .unwrap_or_else(|_| deskbox_macos::dock::DockSnapshot {
+            supported: true,
+            control: false,
+            prefs: None,
+            items: Vec::new(),
+        });
+    Json(snap).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct DockActionQuery {
+    pub id: Option<String>,
+    pub pid: Option<i32>,
+    pub value: Option<String>,
+}
+
+pub async fn post_dock_action(
+    State(state): State<AppState>,
+    Path(action): Path<String>,
+    Query(q): Query<DockActionQuery>,
+) -> Response {
+    let cfg = state.cfg.get();
+    let apps = state.apps.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        MacDock::act(
+            &cfg,
+            &apps,
+            &action,
+            q.id.as_deref(),
+            q.pid,
+            q.value.as_deref(),
+        )
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    match res {
+        Ok(()) => {
+            let cfg2 = state.cfg.get();
+            let apps2 = state.apps.clone();
+            let snap = tokio::task::spawn_blocking(move || MacDock::snapshot(&cfg2, &apps2))
+                .await
+                .ok();
+            Json(serde_json::json!({ "ok": true, "snapshot": snap })).into_response()
+        }
+        Err(error) => {
+            let status = if error.contains("Turn on") || error.contains("Add a Mac Dock") {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            (status, Json(serde_json::json!({ "ok": false, "error": error }))).into_response()
+        }
     }
 }
 

@@ -7,6 +7,8 @@ pub mod command_runner;
 #[cfg(target_os = "macos")]
 pub mod dictation;
 #[cfg(target_os = "macos")]
+pub mod dock;
+#[cfg(target_os = "macos")]
 pub mod input;
 #[cfg(target_os = "macos")]
 pub mod lock;

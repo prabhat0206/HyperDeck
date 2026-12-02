@@ -3,6 +3,7 @@ fn main() {
     {
         println!("cargo:rerun-if-changed=src/pasteboard_shim.m");
         println!("cargo:rerun-if-changed=src/menubar_shim.m");
+        println!("cargo:rerun-if-changed=src/dock_shim.m");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=ServiceManagement");
         println!("cargo:rustc-link-lib=framework=IOKit");
@@ -14,6 +15,7 @@ fn main() {
         cc::Build::new()
             .file("src/pasteboard_shim.m")
             .file("src/menubar_shim.m")
+            .file("src/dock_shim.m")
             .flag("-fobjc-exceptions")
             .compile("pb_pasteboard_shim");
     }

@@ -180,8 +180,10 @@ function audioView(box, options, mode) {
     if (mode === 'mic' && !options.device) items = items.filter(d => d.default);
     if (mode === 'balance') items = items.filter(d => d.direction === 'output' && d.channels >= 2 && (options.device || d.default));
     if (!items.length) {
-      empty(root, onlyOnWindows(data) && WINDOWS_ONLY[mode] ? WINDOWS_ONLY[mode]()
-        : mode === 'app' ? tp('Start the selected application and play audio') : tp('No matching audio devices'));
+      empty(root, (D.state?.os !== 'macos' || mode !== 'mic') && onlyOnWindows(data) && WINDOWS_ONLY[mode] ? WINDOWS_ONLY[mode]()
+        : mode === 'app' ? tp('Start the selected application and play audio')
+        : mode === 'mic' ? tp('No microphone is available')
+        : tp('No matching audio devices'));
       return;
     }
     const nodes = items.map(item => {
@@ -194,8 +196,9 @@ function audioView(box, options, mode) {
         if (options.meterStyle === 'vertical' && mode === 'meter') el.classList.add('deck-vmeter-alone');
         const kind = mode === 'app' || mode === 'apps' ? 'session' : 'device';
         signal.dataset.level = (kind === 'session' ? 's:' : 'd:') + item.id; // the id /controls/levels answers with
-        const controls = slider(tpv('{name} volume', { name: item.name }), value => deckCommand(kind, { id: item.id, value }));
-        const mute = button('', () => deckCommand(kind, { id: item.id, muted: !row.item.muted }), 'Mute ' + item.name);
+        const extra = kind === 'device' && item.direction ? { direction: item.direction } : {};
+        const controls = slider(tpv('{name} volume', { name: item.name }), value => deckCommand(kind, { id: item.id, ...extra, value }));
+        const mute = button('', () => deckCommand(kind, { id: item.id, ...extra, muted: !row.item.muted }), 'Mute ' + item.name);
         mute.classList.add('deck-mute');
         const balance = [];
         el.append(name, signal);
@@ -239,7 +242,7 @@ function chooser(box, options, which) {
   let signature = '';
   return data => {
     // the system output is listed on every system, but only a full audio backend can switch the default device
-    if ((which === 'input' || which === 'output') && onlyOnWindows(data)) {
+    if ((which === 'input' || which === 'output') && D.state?.os !== 'macos' && onlyOnWindows(data)) {
       if (signature !== 'windows-only') { signature = 'windows-only'; empty(list, tp('Switching audio devices is only on Windows for now')); }
       return;
     }
@@ -251,14 +254,19 @@ function chooser(box, options, which) {
     const items = which === 'media' ? data.media || [] : which === 'plans' ? data.powerPlans || [] : (data.audio?.devices || []).filter(d => d.direction === which);
     const role = options.role || 'all';
     const roleIndex = {console:0,media:1,communications:2}[role];
-    const chosen = which === 'media' ? selectedPlayer(data, options)?.id : roleIndex != null && ['input','output'].includes(which)
-      ? data.audio?.defaults?.[which+':'+roleIndex] : items.find(d => d.default || d.state === 'Active')?.id;
+    const chosen = which === 'media' ? selectedPlayer(data, options)?.id
+      : ['input','output'].includes(which)
+        ? ((roleIndex != null ? data.audio?.defaults?.[which+':'+roleIndex] : null)
+          || data.audio?.defaults?.[which+':0']
+          || items.find(d => d.default || d.state === 'Active')?.id)
+        : items.find(d => d.default || d.state === 'Active')?.id;
     const key = JSON.stringify([items.map(i => [i.id, i.name]), chosen, layout, [...labels]]); if (key === signature) return; signature = key;
-    if (!items.length) { empty(list, which === 'media' ? tp('Start a media player on the computer') : tp('No compatible devices found')); return; }
+    if (!items.length) { empty(list, which === 'media' ? tp('Start a media player on the computer') : which === 'input' ? tp('No microphone is available') : tp('No compatible devices found')); return; }
     list.replaceChildren(...items.map(item => {
       const b = button(labels.get(item.name) || item.name, async () => {
         if (which === 'media') store.set('control-player', item.id);
-        else await deckCommand(which === 'plans' ? 'power-plan' : 'default', { id: item.id, op:role });
+        else if (which === 'plans') await deckCommand('power-plan', { id: item.id, op: role });
+        else await deckCommand('default', { id: item.id, op: role, direction: which });
         signature = '';
       }, item.name);
       b.title = item.name;
@@ -307,7 +315,7 @@ function hold(box, options, power = null) {
       b.disabled = power ? !data.allowPower : !device;
       if (b.disabled) status.textContent = power ? tp('Enable power controls in desktop settings')
         : audioUnavailable(data) ? data.audio.error || tp('Audio is unavailable on this computer')
-        : onlyOnWindows(data) ? tp('Microphone control is only on Windows for now') : tp('No microphone is available');
+        : D.state?.os !== 'macos' && onlyOnWindows(data) ? tp('Microphone control is only on Windows for now') : tp('No microphone is available');
     },
     destroy() { end(); observer?.disconnect(); window.removeEventListener('blur', end); document.removeEventListener('visibilitychange', visibility); },
   };

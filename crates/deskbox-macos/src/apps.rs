@@ -31,6 +31,7 @@ pub struct AppCatalog {
     roots: Vec<PathBuf>,
     apps: RwLock<Vec<AppEntry>>,
     by_id: RwLock<HashMap<String, AppEntry>>,
+    extra_by_id: RwLock<HashMap<String, AppEntry>>,
     scanned_at: AtomicI64,
     scanning: AtomicBool,
     warming: AtomicBool,
@@ -62,6 +63,7 @@ impl AppCatalog {
             roots,
             apps: RwLock::new(Vec::new()),
             by_id: RwLock::new(HashMap::new()),
+            extra_by_id: RwLock::new(HashMap::new()),
             scanned_at: AtomicI64::new(i64::MIN / 2),
             scanning: AtomicBool::new(false),
             warming: AtomicBool::new(false),
@@ -132,8 +134,34 @@ impl AppCatalog {
         if id.is_empty() {
             return None;
         }
+        if let Some(hit) = self.extra_by_id.read().unwrap().get(id).cloned() {
+            return Some(hit);
+        }
         let _ = self.list(true);
-        self.by_id.read().unwrap().get(id).cloned()
+        self.by_id
+            .read()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .or_else(|| self.extra_by_id.read().unwrap().get(id).cloned())
+    }
+
+    pub fn ensure_known_apps(&self, entries: &[(String, String)]) {
+        if entries.is_empty() {
+            return;
+        }
+        let mut extra = self.extra_by_id.write().unwrap();
+        for (name, path) in entries {
+            if path.is_empty() || !Path::new(path).exists() {
+                continue;
+            }
+            let id = Self::id_of(path);
+            extra.entry(id.clone()).or_insert_with(|| AppEntry {
+                id,
+                name: name.clone(),
+                path: path.clone(),
+            });
+        }
     }
 
     pub fn rescan(self: &Arc<Self>, warm_icons: bool) {

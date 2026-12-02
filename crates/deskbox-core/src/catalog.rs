@@ -84,6 +84,7 @@ mod tests {
         assert!(is_widget("clock"));
         assert!(is_widget("discord"));
         assert!(is_widget("discord-bar"));
+        assert!(is_widget("mac-dock"));
         assert_eq!(min_size("clock"), (2, 1));
         assert!(template(Some("home")).is_some());
     }

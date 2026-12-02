@@ -1004,6 +1004,14 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
         <label class="check"><input type="checkbox" data-bind="antigravity.shareSessionTitles"> <span data-i18n="s.antigravity.shareSessionTitles">Show Antigravity chat titles on the phone (Antigravity draws them from the conversation)</span></label>
       </div>
 
+      <div class="card" data-status="warp.sessions" data-area="ai">
+        <h3>Warp sessions</h3>
+        <p class="hint" style="margin:0 0 12px">Show active and recent Warp Agent / Oz runs on the AI sessions widget (off by default). Only session metadata, status, model and token totals are kept; prompts, replies and tool arguments are never shown, stored or sent. Warp handles command approvals internally via Profiles &amp; Permissions (third-party CLIs running inside Warp tabs still use their own DeskBox hooks).</p>
+        <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="warp.sessions" aria-labelledby="warpSessionsLabel"><span></span></label> <span id="warpSessionsLabel">Show Warp sessions</span></div>
+        <label class="check"><input type="checkbox" data-bind="warp.shareSessionTitles"> <span>Show Warp session titles on the phone</span></label>
+        <label class="check"><input type="checkbox" data-bind="warp.includeCloudRuns"> <span>Also include Oz cloud &amp; CLI runs</span></label>
+      </div>
+
       <div class="card" data-area="device" id="bridgeCard" style="display:none">
         <h3 data-i18n="s.bridge.title">Phone bridge</h3>
         <p class="hint" style="margin:0 0 12px" data-i18n="s.bridge.hint">Share what you copy between this Mac and the paired phone (off by default). The text goes only to your own phone over the DeskBox link and is not stored. The companion app has its own Phone bridge switch, and both must be on.</p>
@@ -5006,6 +5014,7 @@ function fillDefaults() {
   // Pi and Gentle Shell ask through the same hook; the switches are what tells the two prompts apart
   cfg.pi = { sessions: false, shareSessionTitles: false, phoneApprovals: false, ...cfg.pi };
   cfg.gentleShell = { sessions: false, shareSessionTitles: false, phoneApprovals: false, ...cfg.gentleShell };
+  cfg.warp = { sessions: false, shareSessionTitles: false, includeCloudRuns: false, ...cfg.warp };
 }
 
 async function load({ keepView = false } = {}) {

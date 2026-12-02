@@ -647,6 +647,7 @@ html.beat-3 .sess.busy .st, html.beat-4 .sess.shell .st, html.beat-2 .sess.waiti
 .sess .tl.opencode { color: #a78bfa; }
 .sess .tl.antigravity { color: #38bdf8; }
 .sess .tl.grok { color: #f8fafc; }
+.sess .tl.warp { color: #01a4ff; }
 .sess-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sess .nm { min-width: 0; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-meta { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2076,3 +2077,29 @@ body.controls-top .ap-foot { order: -1; margin-bottom: 4px; }
 .pt-note { margin: auto; font-size: 12px; color: var(--muted); text-align: center; padding: 0 8px; }
 .pt-est { font-size: 10px; color: var(--muted); opacity: .85; text-align: center; }
 .pt-note[hidden], .pt-est[hidden], .pt-next[hidden], .pt-list[hidden] { display: none; }
+
+/* Mac Dock (widgets/dock.js) */
+.w-mac-dock { padding: 9px 12px; display: flex; flex-direction: column; gap: 6px; }
+.dk-dock-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; min-width: 0; }
+.dk-dock-title { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; font-weight: 700; color: #38bdf8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-dock-prefs { display: flex; gap: 5px; flex: none; }
+.dk-pill { font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05); color: var(--muted); cursor: pointer; }
+.dk-pill.on { border-color: rgba(56, 189, 248, .55); background: rgba(56, 189, 248, .18); color: #bae6fd; }
+.dk-dock-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); grid-auto-rows: 78px; gap: 6px; scrollbar-width: none; align-content: start; }
+.dk-dock-grid::-webkit-scrollbar { display: none; }
+.dk-app-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 5px 4px; min-width: 0; border-radius: 12px; border: 1px solid transparent; background: rgba(255, 255, 255, .035); color: inherit; font: inherit; cursor: pointer; position: relative; }
+.dk-app-tile:active { transform: scale(.96); background: rgba(255, 255, 255, .09); }
+.dk-app-tile.active { border-color: rgba(56, 189, 248, .65); background: rgba(56, 189, 248, .14); }
+.dk-app-tile.selected { border-color: rgba(167, 139, 250, .75); background: rgba(167, 139, 250, .15); }
+.dk-app-tile.is-hidden .ap-ico { opacity: .45; }
+.dk-app-tile.unpinned { background: rgba(255, 255, 255, .02); border-style: dashed; border-color: rgba(255, 255, 255, .08); }
+.dk-ico-wrap { position: relative; display: flex; align-items: center; justify-content: center; width: 42px; height: 42px; }
+.dk-ico-wrap .ap-ico { width: 38px; height: 38px; }
+.dk-run-dot { position: absolute; bottom: -2px; left: 50%; transform: translateX(-50%); width: 5px; height: 5px; border-radius: 50%; background: rgba(255, 255, 255, .85); box-shadow: 0 0 6px rgba(255, 255, 255, .45); }
+.dk-app-tile.active .dk-run-dot { background: #38bdf8; box-shadow: 0 0 8px #38bdf8; width: 10px; border-radius: 3px; }
+.dk-dock-bar { display: flex; align-items: center; gap: 6px; padding-top: 4px; border-top: 1px solid var(--line); flex: none; }
+.dk-dock-bar[hidden] { display: none; }
+.dk-dock-sel { flex: 1; min-width: 0; font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-dock-btn { font-size: 11px; font-weight: 600; padding: 5px 9px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .07); color: var(--text); cursor: pointer; flex: none; }
+.dk-dock-btn.danger { color: #fca5a5; border-color: rgba(239, 68, 68, .4); }
+.dk-dock-btn.danger.armed { background: var(--err); color: #fff; border-color: var(--err); }

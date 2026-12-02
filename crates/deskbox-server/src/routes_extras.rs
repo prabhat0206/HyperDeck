@@ -48,6 +48,7 @@ pub async fn get_controls_levels(State(state): State<AppState>) -> Response {
 pub struct ControlsCommandQuery {
     pub id: Option<String>,
     pub op: Option<String>,
+    pub direction: Option<String>,
     pub value: Option<i32>,
     pub muted: Option<bool>,
     pub lease: Option<String>,
@@ -64,6 +65,7 @@ pub async fn post_controls_command(
             &kind,
             q.id.as_deref(),
             q.op.as_deref(),
+            q.direction.as_deref(),
             q.value,
             q.muted,
             q.lease.as_deref(),

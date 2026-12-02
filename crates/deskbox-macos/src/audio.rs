@@ -21,6 +21,7 @@ const GLOBAL: u32 = 0x676c_6f62; // 'glob'
 const OUTPUT: u32 = 0x6f75_7470; // 'outp'
 const INPUT: u32 = 0x696e_7074; // 'inpt'
 const DEFAULT_OUTPUT: u32 = 0x644f_7574; // 'dOut'
+const DEFAULT_SYSTEM_OUTPUT: u32 = 0x734f_7574; // 'sOut'
 const DEFAULT_INPUT: u32 = 0x6449_6e20; // 'dIn '
 const DEVICES: u32 = 0x6465_7623; // 'dev#'
 const STREAMS: u32 = 0x7374_6d23; // 'stm#'
@@ -38,6 +39,9 @@ pub struct AudioDeviceInfo {
     pub name: String,
     pub is_default: bool,
     pub is_input: bool,
+    pub volume: i32,
+    pub muted: bool,
+    pub can_control: bool,
 }
 
 const MAX_AGE_MS: u128 = 900;
@@ -454,6 +458,77 @@ impl AudioControl {
         run_cmd_quick("osascript", &["-e", &script]).is_some()
     }
 
+    pub fn refresh_after_switch(&self) {
+        let now_dev = read_selected_output().map(|o| o.id).unwrap_or(0);
+        let prev_dev = self.watched_device.load(Ordering::Acquire);
+        if now_dev != prev_dev {
+            self.rebind_device_listeners(now_dev);
+        }
+        self.invalidate();
+        let _ = self.snapshot();
+        self.state_signal.poke();
+    }
+
+    pub fn set_device_state(
+        &self,
+        id_or_uid: &str,
+        is_input_hint: Option<bool>,
+        volume: Option<i32>,
+        muted: Option<bool>,
+    ) -> bool {
+        let devs = all_audio_devices();
+        let matches = |d: u32, scope: u32| -> bool {
+            has_streams(d, scope)
+                && (d.to_string() == id_or_uid || device_uid(d).as_deref() == Some(id_or_uid))
+        };
+        let (dev, scope) = match is_input_hint {
+            Some(true) => match devs.into_iter().find(|&d| matches(d, INPUT)) {
+                Some(d) => (d, INPUT),
+                None => return false,
+            },
+            Some(false) => match devs.into_iter().find(|&d| matches(d, OUTPUT)) {
+                Some(d) => (d, OUTPUT),
+                None => return false,
+            },
+            None => {
+                if let Some(d) = devs.iter().copied().find(|&d| matches(d, OUTPUT)) {
+                    (d, OUTPUT)
+                } else if let Some(d) = devs.into_iter().find(|&d| matches(d, INPUT)) {
+                    (d, INPUT)
+                } else {
+                    return false;
+                }
+            }
+        };
+
+        let def_out = ca_u32(AUDIO_SYSTEM_OBJECT, DEFAULT_OUTPUT, GLOBAL, 0).unwrap_or(0);
+        let def_in = ca_u32(AUDIO_SYSTEM_OBJECT, DEFAULT_INPUT, GLOBAL, 0).unwrap_or(0);
+        let mut ok = true;
+        if let Some(v) = volume {
+            let clamped = v.clamp(0, 100);
+            if scope == OUTPUT && dev == def_out {
+                ok &= self.set_volume(clamped);
+            } else {
+                ok &= write_scope_volume(dev, scope, clamped);
+            }
+        }
+        if let Some(m) = muted {
+            if scope == OUTPUT && dev == def_out {
+                ok &= self.set_muted(m);
+            } else if scope == INPUT && dev == def_in && !ca_writable_scope(dev, MUTE, INPUT, 0) && !ca_writable_scope(dev, MUTE, INPUT, 1) {
+                ok &= Self::set_mic_muted(m);
+            } else {
+                ok &= write_scope_mute(dev, scope, m);
+            }
+        }
+        if ok && scope == OUTPUT && dev == def_out {
+            self.invalidate();
+            let _ = self.snapshot();
+            self.state_signal.poke();
+        }
+        ok
+    }
+
     pub fn list_devices() -> Vec<AudioDeviceInfo> {
         let def_out = ca_u32(AUDIO_SYSTEM_OBJECT, DEFAULT_OUTPUT, GLOBAL, 0).unwrap_or(0);
         let def_in = ca_u32(AUDIO_SYSTEM_OBJECT, DEFAULT_INPUT, GLOBAL, 0).unwrap_or(0);
@@ -463,19 +538,27 @@ impl AudioControl {
             let name = device_name(dev).unwrap_or_else(|| format!("Device {}", dev));
             let uid = device_uid(dev).unwrap_or_else(|| dev.to_string());
             if has_streams(dev, OUTPUT) {
+                let (vol, muted, can_ctrl) = read_scope_audio_state(dev, OUTPUT);
                 out.push(AudioDeviceInfo {
                     id: uid.clone(),
                     name: name.clone(),
                     is_default: dev == def_out,
                     is_input: false,
+                    volume: vol,
+                    muted,
+                    can_control: can_ctrl,
                 });
             }
             if has_streams(dev, INPUT) {
+                let (vol, muted, can_ctrl) = read_scope_audio_state(dev, INPUT);
                 out.push(AudioDeviceInfo {
                     id: uid,
                     name,
                     is_default: dev == def_in,
                     is_input: true,
+                    volume: vol,
+                    muted,
+                    can_control: can_ctrl || dev == def_in,
                 });
             }
         }
@@ -483,21 +566,27 @@ impl AudioControl {
     }
 
     pub fn set_default_device(id_or_uid: &str, is_input: bool) -> bool {
+        let scope = if is_input { INPUT } else { OUTPUT };
         let devs = all_audio_devices();
-        let target = devs.into_iter().find(|&d| {
-            d.to_string() == id_or_uid
-                || device_uid(d).as_deref() == Some(id_or_uid)
-        });
-        let Some(mut dev) = target else {
+        let candidates: Vec<(u32, String, bool)> = devs
+            .into_iter()
+            .map(|d| {
+                let uid = device_uid(d).unwrap_or_else(|| d.to_string());
+                (d, uid, has_streams(d, scope))
+            })
+            .collect();
+        let Some(mut dev) = find_device_match(&candidates, id_or_uid) else {
             return false;
         };
+        let old_out = ca_u32(AUDIO_SYSTEM_OBJECT, DEFAULT_OUTPUT, GLOBAL, 0);
+        let old_sys = ca_u32(AUDIO_SYSTEM_OBJECT, DEFAULT_SYSTEM_OUTPUT, GLOBAL, 0);
         let selector = if is_input { DEFAULT_INPUT } else { DEFAULT_OUTPUT };
         let addr = AudioObjectPropertyAddress {
             selector,
             scope: GLOBAL,
             element: 0,
         };
-        unsafe {
+        let ok = unsafe {
             AudioObjectSetPropertyData(
                 AUDIO_SYSTEM_OBJECT,
                 &addr,
@@ -506,8 +595,122 @@ impl AudioControl {
                 4,
                 (&mut dev as *mut u32).cast::<c_void>(),
             ) == 0
+        };
+        if ok && !is_input && old_out.is_some() && old_out == old_sys {
+            let mut sys_dev = dev;
+            let sys_addr = AudioObjectPropertyAddress {
+                selector: DEFAULT_SYSTEM_OUTPUT,
+                scope: GLOBAL,
+                element: 0,
+            };
+            unsafe {
+                AudioObjectSetPropertyData(
+                    AUDIO_SYSTEM_OBJECT,
+                    &sys_addr,
+                    0,
+                    std::ptr::null(),
+                    4,
+                    (&mut sys_dev as *mut u32).cast::<c_void>(),
+                );
+            }
+        }
+        ok
+    }
+}
+
+pub fn find_device_match(candidates: &[(u32, String, bool)], id_or_uid: &str) -> Option<u32> {
+    let trimmed = id_or_uid.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    candidates
+        .iter()
+        .find(|(d, uid, has_dir)| *has_dir && (uid == trimmed || d.to_string() == trimmed))
+        .map(|(d, _, _)| *d)
+}
+
+fn ca_writable_scope(device: u32, selector: u32, scope: u32, element: u32) -> bool {
+    let addr = AudioObjectPropertyAddress {
+        selector,
+        scope,
+        element,
+    };
+    let mut settable = 0u8;
+    unsafe { AudioObjectIsPropertySettable(device, &addr, &mut settable) == 0 && settable != 0 }
+}
+
+fn ca_write_scope_f32(device: u32, selector: u32, scope: u32, element: u32, mut val: f32) -> bool {
+    let addr = AudioObjectPropertyAddress {
+        selector,
+        scope,
+        element,
+    };
+    unsafe {
+        AudioObjectSetPropertyData(
+            device,
+            &addr,
+            0,
+            std::ptr::null(),
+            4,
+            (&mut val as *mut f32).cast::<c_void>(),
+        ) == 0
+    }
+}
+
+fn read_scope_audio_state(dev: u32, scope: u32) -> (i32, bool, bool) {
+    let mut scalar = ca_f32(dev, VIRTUAL_MAIN, scope, 0).or_else(|| ca_f32(dev, VOLUME, scope, 0));
+    if scalar.is_none() {
+        let ch: Vec<f32> = [ca_f32(dev, VOLUME, scope, 1), ca_f32(dev, VOLUME, scope, 2)]
+            .into_iter()
+            .flatten()
+            .collect();
+        if !ch.is_empty() {
+            scalar = Some(ch.iter().sum::<f32>() / ch.len() as f32);
         }
     }
+    let volume = scalar
+        .map(|s| (s.clamp(0.0, 1.0) * 100.0).round() as i32)
+        .unwrap_or(if scope == INPUT { 100 } else { 50 });
+    let muted = ca_u32(dev, MUTE, scope, 0)
+        .or_else(|| ca_u32(dev, MUTE, scope, 1))
+        .map(|m| m != 0)
+        .unwrap_or(false);
+    let can_vol = ca_writable_scope(dev, VIRTUAL_MAIN, scope, 0)
+        || ca_writable_scope(dev, VOLUME, scope, 0)
+        || ca_writable_scope(dev, VOLUME, scope, 1)
+        || ca_writable_scope(dev, VOLUME, scope, 2);
+    let can_mute = ca_writable_scope(dev, MUTE, scope, 0) || ca_writable_scope(dev, MUTE, scope, 1);
+    (volume, muted, can_vol || can_mute)
+}
+
+fn write_scope_volume(dev: u32, scope: u32, level: i32) -> bool {
+    let val = level.clamp(0, 100) as f32 / 100.0;
+    if ca_write_scope_f32(dev, VIRTUAL_MAIN, scope, 0, val)
+        || ca_write_scope_f32(dev, VOLUME, scope, 0, val)
+    {
+        return true;
+    }
+    let c1 = ca_f32(dev, VOLUME, scope, 1);
+    let c2 = ca_f32(dev, VOLUME, scope, 2);
+    let present: Vec<f32> = [c1, c2].into_iter().flatten().collect();
+    if present.is_empty() {
+        return false;
+    }
+    let targets = scale_channels(&present, val);
+    let mut idx = 0usize;
+    let mut all_ok = true;
+    for ch in [c1.map(|_| 1u32), c2.map(|_| 2u32)].into_iter().flatten() {
+        if !ca_write_scope_f32(dev, VOLUME, scope, ch, targets[idx]) {
+            all_ok = false;
+        }
+        idx += 1;
+    }
+    all_ok
+}
+
+fn write_scope_mute(dev: u32, scope: u32, muted: bool) -> bool {
+    let val = if muted { 1u32 } else { 0u32 };
+    ca_write_scope_u32(dev, MUTE, scope, 0, val) || ca_write_scope_u32(dev, MUTE, scope, 1, val)
 }
 
 fn ca_write_scope_u32(device: u32, selector: u32, scope: u32, element: u32, mut val: u32) -> bool {
@@ -1004,5 +1207,22 @@ mod tests {
         assert_eq!(failed_read_max_age_ms(1), 10_000);
         assert_eq!(failed_read_max_age_ms(2), 20_000);
         assert_eq!(failed_read_max_age_ms(20), 300_000);
+    }
+
+    #[test]
+    fn find_device_match_filters_by_stream_direction() {
+        // Dual-device or shared-UID candidates: device 10 only has output, device 20 only has input.
+        let out_candidates = vec![
+            (10, "usb-headset".to_string(), true),
+            (20, "usb-headset".to_string(), false),
+        ];
+        assert_eq!(find_device_match(&out_candidates, "usb-headset"), Some(10));
+
+        let in_candidates = vec![
+            (10, "usb-headset".to_string(), false),
+            (20, "usb-headset".to_string(), true),
+        ];
+        assert_eq!(find_device_match(&in_candidates, "usb-headset"), Some(20));
+        assert_eq!(find_device_match(&in_candidates, ""), None);
     }
 }

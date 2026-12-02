@@ -1421,4 +1421,39 @@ async fn phase4_bridge_controls_rules_and_extras_routes() {
         .await
         .unwrap();
     assert_eq!(charge_bad.status(), StatusCode::BAD_REQUEST);
+
+    // 6. macOS Dock snapshot & control gating + audio default direction validation
+    let dock_snap: Value = client
+        .get(format!("http://127.0.0.1:{}/api/dock", fx.local_port))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(dock_snap["supported"], true);
+    assert_eq!(dock_snap["control"], false);
+
+    let dock_forbidden = client
+        .post(format!(
+            "http://127.0.0.1:{}/api/dock/autohide",
+            fx.local_port
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(dock_forbidden.status(), StatusCode::FORBIDDEN);
+
+    let default_bad: Value = client
+        .post(format!(
+            "http://127.0.0.1:{}/api/controls/command/default?id=nonexistent&direction=input",
+            fx.local_port
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(default_bad["ok"], false);
 }

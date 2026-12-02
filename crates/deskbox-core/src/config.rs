@@ -373,6 +373,7 @@ pub struct AgentConfig {
     pub pi: PiConfig,
     pub gentle_shell: GentleShellConfig,
     pub antigravity: AntigravityConfig,
+    pub warp: WarpConfig,
     #[serde(deserialize_with = "de_llamaswap_section")]
     pub llama_swap: LlamaSwapConfig,
     #[serde(rename = "opencode")]
@@ -421,6 +422,7 @@ impl Default for AgentConfig {
             pi: PiConfig::default(),
             gentle_shell: GentleShellConfig::default(),
             antigravity: AntigravityConfig::default(),
+            warp: WarpConfig::default(),
             llama_swap: LlamaSwapConfig::default(),
             open_code: OpenCodeConfig::default(),
             pages: Vec::new(),
@@ -1312,6 +1314,17 @@ pub struct GentleShellConfig {
 pub struct AntigravityConfig {
     pub sessions: bool,
     pub share_session_titles: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WarpConfig {
+    #[serde(deserialize_with = "de_opt_in_bool")]
+    pub sessions: bool,
+    #[serde(deserialize_with = "de_opt_in_bool")]
+    pub share_session_titles: bool,
+    #[serde(deserialize_with = "de_opt_in_bool")]
+    pub include_cloud_runs: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

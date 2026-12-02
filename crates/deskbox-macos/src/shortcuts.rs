@@ -527,6 +527,7 @@ impl ShortcutRunner {
                     Err("could not toggle mute on the current output".to_string())
                 }
             }
+            "builtin:dock-autohide" => crate::dock::toggle_autohide(),
             _ => start_shortcut(sc, number),
         };
 
