@@ -553,7 +553,7 @@ pub async fn post_media_action(
             let sys = state.media.snapshot();
             if let Some(radio_ok) = state
                 .control_deck
-                .try_control_radio_media(&action, sys.clone())
+                .try_control_radio_media_locked(&action, sys.clone())
                 .await
             {
                 let shown = state

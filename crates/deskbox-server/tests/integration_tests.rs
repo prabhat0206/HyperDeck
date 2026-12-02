@@ -1061,6 +1061,22 @@ async fn phase3_integrations_routes_approvals_llamaswap_discord_and_spotify_gate
         assert_eq!(r.status(), StatusCode::OK, "GET {}", path);
     }
 
+    // POST /api/media/playpause must never deadlock on ControlDeck::focus_gate.
+    let media_ctrl = tokio::time::timeout(
+        Duration::from_secs(6),
+        client
+            .post(format!("http://127.0.0.1:{}/api/media/playpause", fx.local_port))
+            .send(),
+    )
+    .await
+    .expect("POST /api/media/playpause timed out")
+    .unwrap();
+    assert!(
+        media_ctrl.status() == StatusCode::OK || media_ctrl.status() == StatusCode::BAD_REQUEST,
+        "unexpected /api/media/playpause status: {}",
+        media_ctrl.status()
+    );
+
     // 2. /api/llamaswap returns inflightView without path/respBytes
     fx.state.llamaswap.set_url_override_for_test(Some("http://127.0.0.1:9999".to_string()));
     let ls_loading: Value = client

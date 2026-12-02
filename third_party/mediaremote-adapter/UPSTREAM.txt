@@ -1,0 +1,3 @@
+https://github.com/ungive/mediaremote-adapter
+commit: 9e9dcbe4f05e322a35e818c256b3e960c3a74f28
+local patch: src/adapter/send.m sets kMRMediaRemoteOptionSkipInterval=@15.0 for SkipForward (17) / SkipBackward (18) commands.

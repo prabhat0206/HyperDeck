@@ -50,5 +50,11 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
+      - name: Build MediaRemoteAdapter framework
+        run: |
+          bash scripts/build-mediaremote-adapter.sh target/mediaremote
+          test -f target/mediaremote/mediaremote-adapter.pl
+          test -f target/mediaremote/MediaRemoteAdapter.framework/MediaRemoteAdapter
+
       - name: Run release binary smoke test
         run: python3 scripts/smoke-ci.py target/release/deskbox

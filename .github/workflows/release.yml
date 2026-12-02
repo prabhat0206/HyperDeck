@@ -52,16 +52,20 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
 
+      - name: Build MediaRemoteAdapter framework
+        run: bash scripts/build-mediaremote-adapter.sh target/mediaremote
+
       - name: Run release binary smoke test
         if: matrix.run_tests
         run: python3 scripts/smoke-ci.py target/${{ matrix.target }}/release/deskbox
 
-      - name: Code-sign binary
+      - name: Code-sign binary and MediaRemoteAdapter framework
         env:
           SIGN_P12_B64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
           SIGN_P12_PW: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
         run: |
           BIN="target/${{ matrix.target }}/release/deskbox"
+          MRA_FW="target/mediaremote/MediaRemoteAdapter.framework"
           if [ -n "$SIGN_P12_B64" ] && [ -n "$SIGN_P12_PW" ]; then
             KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
             P12_FILE="$RUNNER_TEMP/cert.p12"
@@ -74,16 +78,20 @@ jobs:
             security list-keychains -d user -s "$KEYCHAIN" login.keychain
             SIGN_ID="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/1\)/ {print $2; exit}')"
             codesign --force --keychain "$KEYCHAIN" --sign "$SIGN_ID" -i com.prabhat.deskbox "$BIN"
+            codesign --force --deep --keychain "$KEYCHAIN" --sign "$SIGN_ID" "$MRA_FW"
             rm -f "$P12_FILE"
           else
             codesign --force --sign - -i com.prabhat.deskbox "$BIN"
+            codesign --force --deep --sign - "$MRA_FW"
           fi
 
       - name: Package release archive
         run: |
           STAGE="$RUNNER_TEMP/stage-${{ matrix.label }}"
-          mkdir -p "$STAGE/scripts"
+          mkdir -p "$STAGE/scripts" "$STAGE/mediaremote"
           cp "target/${{ matrix.target }}/release/deskbox" "$STAGE/"
+          cp -a target/mediaremote/MediaRemoteAdapter.framework "$STAGE/mediaremote/"
+          install -m 755 target/mediaremote/mediaremote-adapter.pl "$STAGE/mediaremote/"
           cp README.md LICENSE CONTRIBUTING.md "$STAGE/"
           cp scripts/install-macos.sh scripts/rollback-macos.sh "$STAGE/scripts/"
           chmod +x "$STAGE/deskbox" "$STAGE/scripts/"*.sh

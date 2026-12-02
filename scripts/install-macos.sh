@@ -14,7 +14,11 @@ LEGACY_PLIST="$HOME/Library/LaunchAgents/net.oxog.phonebox.agent.plist"
 LEGACY_BACKUP="$LEGACY_DATA_DIR/net.oxog.phonebox.agent.plist.dotnet.bak"
 LEGACY_BUNDLE_ID="net.oxog.phonebox.agent"
 
-BIN_SRC="$ROOT/target/release/deskbox"
+BIN_SRC="${DESKBOX_BIN:-$ROOT/target/release/deskbox}"
+if [ ! -x "$BIN_SRC" ] && [ -x "$ROOT/deskbox" ]; then
+  BIN_SRC="$ROOT/deskbox"
+fi
+MRA_STAGE_DIR="${DESKBOX_MRA_DIR:-$ROOT/target/mediaremote}"
 ICO_SRC="$ROOT/crates/deskbox-server/assets/phonebox.ico"
 BIN_DST="$APP_BUNDLE/Contents/MacOS/deskbox"
 SIGN_ID="${DESKBOX_CODESIGN_ID:-${PHONEBOX_CODESIGN_ID:-631CDCD483F4AEAF1C650DCE03142D57447BE038}}"
@@ -23,10 +27,23 @@ LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchS
 if [ "${1:-}" != "--prebuilt" ]; then
   echo "==> Building release binary"
   cargo build --manifest-path "$ROOT/Cargo.toml" --release
+  echo "==> Building MediaRemoteAdapter framework"
+  bash "$ROOT/scripts/build-mediaremote-adapter.sh" "$MRA_STAGE_DIR"
+elif [ ! -d "$MRA_STAGE_DIR/MediaRemoteAdapter.framework" ]; then
+  if [ -d "$ROOT/mediaremote/MediaRemoteAdapter.framework" ]; then
+    MRA_STAGE_DIR="$ROOT/mediaremote"
+  elif [ -x "$ROOT/scripts/build-mediaremote-adapter.sh" ]; then
+    echo "==> Building MediaRemoteAdapter framework"
+    bash "$ROOT/scripts/build-mediaremote-adapter.sh" "$MRA_STAGE_DIR"
+  fi
 fi
 
 if [ ! -x "$BIN_SRC" ]; then
   echo "error: release binary missing at $BIN_SRC" >&2
+  exit 1
+fi
+if [ ! -d "$MRA_STAGE_DIR/MediaRemoteAdapter.framework" ] || [ ! -f "$MRA_STAGE_DIR/mediaremote-adapter.pl" ]; then
+  echo "error: MediaRemoteAdapter assets missing at $MRA_STAGE_DIR" >&2
   exit 1
 fi
 
@@ -77,8 +94,11 @@ rm -rf "$STAGE_BUNDLE"
 mkdir -p \
   "$STAGE_BUNDLE/Contents/MacOS" \
   "$STAGE_BUNDLE/Contents/Resources" \
+  "$STAGE_BUNDLE/Contents/Frameworks" \
   "$STAGE_BUNDLE/Contents/Library/LaunchAgents"
 install -m 755 "$BIN_SRC" "$STAGE_BUNDLE/Contents/MacOS/deskbox"
+cp -a "$MRA_STAGE_DIR/MediaRemoteAdapter.framework" "$STAGE_BUNDLE/Contents/Frameworks/MediaRemoteAdapter.framework"
+install -m 755 "$MRA_STAGE_DIR/mediaremote-adapter.pl" "$STAGE_BUNDLE/Contents/Resources/mediaremote-adapter.pl"
 
 if [ -f "$ICO_SRC" ] && command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
   ICONSET_TMP="$(mktemp -d "${TMPDIR:-/tmp}/deskbox-iconset.XXXXXX")"

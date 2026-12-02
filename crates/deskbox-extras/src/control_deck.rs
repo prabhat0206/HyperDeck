@@ -2187,6 +2187,14 @@ impl ControlDeck {
         system_media: Option<MediaSnapshot>,
     ) -> Option<bool> {
         let _focus = self.focus_gate.lock().await;
+        self.try_control_radio_media_locked(action, system_media).await
+    }
+
+    pub async fn try_control_radio_media_locked(
+        &self,
+        action: &str,
+        system_media: Option<MediaSnapshot>,
+    ) -> Option<bool> {
         let radios: Vec<DeckAction> = self
             .config
             .get()

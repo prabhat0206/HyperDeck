@@ -5,7 +5,7 @@ use deskbox_core::state::StateSignal;
 use deskbox_core::traits::{advance_position_ms, normalize_playback_rate, AlbumArt, MediaSnapshot};
 use serde_json::Value;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -50,9 +50,35 @@ struct ShownMedia {
     snap: MediaSnapshot,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MacMediaBackend {
+    BundledAdapter {
+        perl: PathBuf,
+        script: PathBuf,
+        framework: PathBuf,
+    },
+    MediaControl(PathBuf),
+    NowPlayingCli(PathBuf),
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct SupportedMediaCommands {
+    known: bool,
+    play: bool,
+    pause: bool,
+    toggle_play_pause: bool,
+    next_track: bool,
+    prev_track: bool,
+    skip_forward: bool,
+    skip_backward: bool,
+    skip_forward_15: bool,
+    skip_backward_15: bool,
+}
+
 #[derive(Default)]
 struct MacTracker {
     system_media: bool,
+    commands: SupportedMediaCommands,
     art_key: String,
     art_encoded: String,
     art_url: String,
@@ -80,13 +106,14 @@ pub struct MediaMonitor {
     last_reading_ms: AtomicI64,
     wake: Arc<Notify>,
     shutdown: Arc<Notify>,
-    nowplaying_path: Option<PathBuf>,
+    backend: Option<MacMediaBackend>,
     osascript_path: Option<PathBuf>,
     sips_path: Option<PathBuf>,
 }
 
 impl MediaMonitor {
     pub fn new(state_signal: StateSignal) -> Arc<Self> {
+        let backend = Self::discover_backend();
         Arc::new(Self {
             state_signal,
             shown: RwLock::new(None),
@@ -98,10 +125,80 @@ impl MediaMonitor {
             last_reading_ms: AtomicI64::new(i64::MIN / 2),
             wake: Arc::new(Notify::new()),
             shutdown: Arc::new(Notify::new()),
-            nowplaying_path: find_tool("nowplaying-cli"),
+            backend,
             osascript_path: find_tool("osascript"),
             sips_path: find_tool("sips"),
         })
+    }
+
+    fn discover_backend() -> Option<MacMediaBackend> {
+        let exe = std::env::current_exe().ok();
+        let cwd = std::env::current_dir().ok();
+        if let (Some(perl), Some((script, framework))) = (
+            find_perl(),
+            Self::find_bundled_adapter(exe.as_deref(), cwd.as_deref()),
+        ) {
+            return Some(MacMediaBackend::BundledAdapter {
+                perl,
+                script,
+                framework,
+            });
+        }
+        if let Some(cli) = find_tool("media-control") {
+            return Some(MacMediaBackend::MediaControl(cli));
+        }
+        find_tool("nowplaying-cli").map(MacMediaBackend::NowPlayingCli)
+    }
+
+    pub fn find_bundled_adapter(
+        exe: Option<&Path>,
+        cwd: Option<&Path>,
+    ) -> Option<(PathBuf, PathBuf)> {
+        let mut pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
+        if let Some(exe_path) = exe {
+            let resolved_exe = std::fs::canonicalize(exe_path).unwrap_or_else(|_| exe_path.to_path_buf());
+            if let Some(exe_dir) = resolved_exe.parent() {
+                if let Some(contents) = exe_dir.parent() {
+                    // DeskBox.app/Contents/MacOS/deskbox -> Contents/Resources + Contents/Frameworks
+                    pairs.push((
+                        contents.join("Resources/mediaremote-adapter.pl"),
+                        contents.join("Frameworks/MediaRemoteAdapter.framework"),
+                    ));
+                    pairs.push((
+                        contents.join("Resources/mediaremote/mediaremote-adapter.pl"),
+                        contents.join("Resources/mediaremote/MediaRemoteAdapter.framework"),
+                    ));
+                }
+                // Release tarball or staging layout adjacent to executable
+                pairs.push((
+                    exe_dir.join("mediaremote/mediaremote-adapter.pl"),
+                    exe_dir.join("mediaremote/MediaRemoteAdapter.framework"),
+                ));
+                // Cargo target/<profile>/deskbox -> repo root
+                for ancestor in exe_dir.ancestors() {
+                    pairs.push((
+                        ancestor.join("third_party/mediaremote-adapter/bin/mediaremote-adapter.pl"),
+                        ancestor.join("target/mediaremote/MediaRemoteAdapter.framework"),
+                    ));
+                }
+            }
+        }
+        if let Some(dir) = cwd {
+            for ancestor in dir.ancestors() {
+                pairs.push((
+                    ancestor.join("third_party/mediaremote-adapter/bin/mediaremote-adapter.pl"),
+                    ancestor.join("target/mediaremote/MediaRemoteAdapter.framework"),
+                ));
+            }
+        }
+        for (script, framework) in pairs {
+            if is_valid_adapter_pair(&script, &framework) {
+                let abs_script = std::fs::canonicalize(&script).unwrap_or(script);
+                let abs_fw = canonicalize_framework_dir(&framework);
+                return Some((abs_script, abs_fw));
+            }
+        }
+        None
     }
 
     pub fn stop(&self) {
@@ -242,8 +339,39 @@ impl MediaMonitor {
     }
 
     async fn read_mac(&self) -> (Option<MediaSnapshot>, String, bool) {
-        let raw_json = if let Some(ref cli) = self.nowplaying_path {
-            run_tool(
+        let raw_json = match self.backend {
+            Some(MacMediaBackend::BundledAdapter {
+                ref perl,
+                ref script,
+                ref framework,
+            }) => {
+                let perl_s = perl.to_string_lossy();
+                let script_s = script.to_string_lossy();
+                let fw_s = framework.to_string_lossy();
+                run_tool(
+                    &perl_s,
+                    &[script_s.as_ref(), fw_s.as_ref(), "get"],
+                    Duration::from_secs(4),
+                    None,
+                    &[],
+                )
+                .await
+                .ok()
+                .filter(|r| r.exit_code == 0)
+                .map(|r| r.output)
+            }
+            Some(MacMediaBackend::MediaControl(ref cli)) => run_tool(
+                &cli.to_string_lossy(),
+                &["get"],
+                Duration::from_secs(4),
+                None,
+                &[],
+            )
+            .await
+            .ok()
+            .filter(|r| r.exit_code == 0)
+            .map(|r| r.output),
+            Some(MacMediaBackend::NowPlayingCli(ref cli)) => run_tool(
                 &cli.to_string_lossy(),
                 &["get-raw"],
                 Duration::from_secs(4),
@@ -253,9 +381,8 @@ impl MediaMonitor {
             .await
             .ok()
             .filter(|r| r.exit_code == 0)
-            .map(|r| r.output)
-        } else {
-            None
+            .map(|r| r.output),
+            None => None,
         };
 
         if let Some(json) = raw_json.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -264,7 +391,11 @@ impl MediaMonitor {
                 return (Some(snap), String::new(), true);
             }
         }
-        self.tracker.lock().unwrap().system_media = false;
+        {
+            let mut t = self.tracker.lock().unwrap();
+            t.system_media = false;
+            t.commands = SupportedMediaCommands::default();
+        }
         if Self::fallback_app_running() {
             let (snap, art_url) = self.read_mac_applescript().await;
             (snap, art_url, false)
@@ -283,44 +414,57 @@ impl MediaMonitor {
         now: DateTime<Utc>,
     ) -> Option<MediaSnapshot> {
         let Ok(Value::Object(data)) = serde_json::from_str::<Value>(json) else {
-            self.tracker.lock().unwrap().position_key.clear();
+            let mut t = self.tracker.lock().unwrap();
+            t.position_key.clear();
+            t.commands = SupportedMediaCommands::default();
             return None;
         };
         const PREFIX: &str = "kMRMediaRemoteNowPlayingInfo";
-        let str_k = |k: &str| {
-            data.get(&format!("{}{}", PREFIX, k))
+        let get_field = |camel: &str, mr_suffix: &str| {
+            data.get(camel)
+                .filter(|v| !v.is_null())
+                .or_else(|| {
+                    if mr_suffix.is_empty() {
+                        None
+                    } else {
+                        data.get(&format!("{}{}", PREFIX, mr_suffix))
+                            .filter(|v| !v.is_null())
+                    }
+                })
+        };
+        let str_k = |camel: &str, mr_suffix: &str| {
+            get_field(camel, mr_suffix)
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string()
         };
-        let num_k = |k: &str| {
-            data.get(&format!("{}{}", PREFIX, k))
+        let num_k = |camel: &str, mr_suffix: &str| {
+            get_field(camel, mr_suffix)
                 .and_then(|v| v.as_f64())
                 .filter(|n| n.is_finite())
                 .unwrap_or(0.0)
         };
+        let id_str_k = |camel: &str, mr_suffix: &str| match get_field(camel, mr_suffix) {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        };
 
-        let title = str_k("Title");
+        let title = str_k("title", "Title");
         if title.trim().is_empty() {
-            self.tracker.lock().unwrap().position_key.clear();
+            let mut t = self.tracker.lock().unwrap();
+            t.position_key.clear();
+            t.commands = SupportedMediaCommands::default();
             return None;
         }
 
-        let bundle = str_k("ClientBundleIdentifier");
-        let mut app = match bundle.as_str() {
-            "com.apple.WebKit.GPU" | "com.apple.Safari" => "Safari".to_string(),
-            "com.google.Chrome" => "Chrome".to_string(),
-            "org.mozilla.firefox" => "Firefox".to_string(),
-            "com.apple.Music" => "Music".to_string(),
-            "com.spotify.client" => "Spotify".to_string(),
-            "com.github.th-ch.youtube-music"
-            | "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod" => {
-                "YouTube Music".to_string()
-            }
-            b if b.starts_with("com.google.Chrome.app.") => "Chrome".to_string(),
-            "" => "Mac".to_string(),
-            b => b.rsplit('.').next().unwrap_or("Mac").to_string(),
-        };
+        let raw_bundle = str_k("bundleIdentifier", "ClientBundleIdentifier");
+        let parent_bundle = str_k(
+            "parentApplicationBundleIdentifier",
+            "ParentApplicationBundleIdentifier",
+        );
+        let bundle = resolve_effective_bundle(&raw_bundle, &parent_bundle);
+        let mut app = map_bundle_to_app_name(&bundle);
 
         let source_key = format!("{}\n{}", bundle, title);
         let need_yt = {
@@ -343,19 +487,33 @@ impl MediaMonitor {
             }
         }
 
-        let duration = num_k("Duration").max(0.0);
+        let duration = num_k("duration", "Duration").max(0.0);
         let duration_ms = (duration * 1000.0) as i64;
-        let raw_rate = num_k("PlaybackRate");
-        let playing = raw_rate > 0.0;
+        let raw_rate = num_k("playbackRate", "PlaybackRate");
+        let playing = data
+            .get("playing")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(raw_rate > 0.0);
         let playback_rate = normalize_playback_rate(Some(raw_rate));
-        let raw_position = (num_k("ElapsedTime").max(0.0) * 1000.0) as i64;
-        let position_key = format!("{}\n{}", source_key, num_k("UniqueIdentifier"));
-        let published_at = Self::mac_published_at(data.get("kMRMediaRemoteNowPlayingInfoTimestamp"), now);
+        let raw_position = (num_k("elapsedTime", "ElapsedTime").max(0.0) * 1000.0) as i64;
+        let unique_id = {
+            let uid = id_str_k("uniqueIdentifier", "UniqueIdentifier");
+            if uid.is_empty() {
+                let cid = id_str_k("contentItemIdentifier", "ContentItemIdentifier");
+                if cid.is_empty() { "0".to_string() } else { cid }
+            } else {
+                uid
+            }
+        };
+        let position_key = format!("{}\n{}", source_key, unique_id);
+        let published_at = Self::mac_published_at(get_field("timestamp", "Timestamp"), now);
+        let supported_commands = parse_supported_commands(&data);
 
         let need_anchor;
         let mut pos_ms;
         {
             let mut t = self.tracker.lock().unwrap();
+            t.commands = supported_commands;
             t.last_sample_at = Some(Instant::now());
             if position_key != t.position_key {
                 t.position_key = position_key.clone();
@@ -431,31 +589,33 @@ impl MediaMonitor {
             }
         }
 
-        let encoded = data
-            .get("kMRMediaRemoteNowPlayingInfoArtworkData")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if encoded.is_empty() {
-            self.tracker.lock().unwrap().art_encoded.clear();
-            *self.art.write().unwrap() = None;
-        } else {
-            let changed_enc = { self.tracker.lock().unwrap().art_encoded != encoded };
-            if changed_enc {
-                let decoded = self.decode_mac_art(encoded).await;
-                match decoded {
-                    None => {
-                        self.tracker.lock().unwrap().art_encoded.clear();
-                        *self.art.write().unwrap() = None;
-                    }
-                    Some(next_art) => {
-                        self.tracker.lock().unwrap().art_encoded = encoded.to_string();
-                        let mut art_guard = self.art.write().unwrap();
-                        let diff = art_guard.as_ref().is_none_or(|cur| {
-                            cur.mime != next_art.mime || cur.bytes != next_art.bytes
-                        });
-                        if diff {
-                            *art_guard = Some(next_art);
-                            self.art_id.fetch_add(1, Ordering::AcqRel);
+        let art_val = data
+            .get("artworkData")
+            .or_else(|| data.get("kMRMediaRemoteNowPlayingInfoArtworkData"));
+        if let Some(v) = art_val {
+            let encoded = v.as_str().unwrap_or("");
+            if encoded.is_empty() {
+                self.tracker.lock().unwrap().art_encoded.clear();
+                *self.art.write().unwrap() = None;
+            } else {
+                let changed_enc = { self.tracker.lock().unwrap().art_encoded != encoded };
+                if changed_enc {
+                    let decoded = self.decode_mac_art(encoded).await;
+                    match decoded {
+                        None => {
+                            self.tracker.lock().unwrap().art_encoded.clear();
+                            *self.art.write().unwrap() = None;
+                        }
+                        Some(next_art) => {
+                            self.tracker.lock().unwrap().art_encoded = encoded.to_string();
+                            let mut art_guard = self.art.write().unwrap();
+                            let diff = art_guard.as_ref().is_none_or(|cur| {
+                                cur.mime != next_art.mime || cur.bytes != next_art.bytes
+                            });
+                            if diff {
+                                *art_guard = Some(next_art);
+                                self.art_id.fetch_add(1, Ordering::AcqRel);
+                            }
                         }
                     }
                 }
@@ -470,8 +630,8 @@ impl MediaMonitor {
         Some(MediaSnapshot {
             app,
             title,
-            artist: str_k("Artist"),
-            album: str_k("Album"),
+            artist: str_k("artist", "Artist"),
+            album: str_k("album", "Album"),
             playing,
             pos_ms,
             dur_ms: duration_ms,
@@ -523,7 +683,9 @@ tell application "Safari"
 end tell
 return matches"#
             }
-            "com.google.Chrome" => {
+            "com.google.Chrome"
+            | "com.google.Chrome.canary"
+            | "com.google.Chrome.beta" => {
                 r#"if application "Google Chrome" is not running then return ""
 set matches to ""
 tell application "Google Chrome"
@@ -731,36 +893,100 @@ return """#;
 
     pub async fn control(&self, action: &str, ms: Option<i64>) -> bool {
         self.refresh_if_idle().await;
-        let sys_media = self.tracker.lock().unwrap().system_media;
+        let is_playing = self.peek().is_some_and(|s| s.playing);
+        let (sys_media, cmds) = {
+            let t = self.tracker.lock().unwrap();
+            (t.system_media, t.commands)
+        };
+        let mut used_adapter = false;
         let ok = if sys_media {
-            if let Some(ref cli) = self.nowplaying_path {
-                let mut args: Vec<String> = Vec::new();
-                match action {
-                    "playpause" => args.push("togglePlayPause".to_string()),
-                    "next" => args.push("next".to_string()),
-                    "prev" => args.push("previous".to_string()),
-                    "seek" if ms.is_some() => {
-                        args.push("seek".to_string());
-                        args.push(format!("{:.3}", ms.unwrap() as f64 / 1000.0));
+            match self.backend {
+                Some(MacMediaBackend::BundledAdapter {
+                    ref perl,
+                    ref script,
+                    ref framework,
+                }) => {
+                    used_adapter = true;
+                    let args = adapter_command_args(action, ms, cmds, is_playing);
+                    if args.is_empty() {
+                        false
+                    } else {
+                        let perl_s = perl.to_string_lossy();
+                        let script_s = script.to_string_lossy();
+                        let fw_s = framework.to_string_lossy();
+                        let mut full_args: Vec<&str> =
+                            vec![script_s.as_ref(), fw_s.as_ref()];
+                        full_args.extend(args.iter().map(String::as_str));
+                        run_tool(
+                            &perl_s,
+                            &full_args,
+                            Duration::from_secs(4),
+                            None,
+                            &[],
+                        )
+                        .await
+                        .is_ok_and(|r| r.exit_code == 0)
                     }
-                    _ => {}
                 }
-                if args.is_empty() {
-                    false
-                } else {
-                    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-                    run_tool(
-                        &cli.to_string_lossy(),
-                        &refs,
-                        Duration::from_secs(4),
-                        None,
-                        &[],
-                    )
-                    .await
-                    .is_ok_and(|r| r.exit_code == 0)
+                Some(MacMediaBackend::MediaControl(ref cli)) => {
+                    let mut args: Vec<String> = Vec::new();
+                    match action {
+                        "play" => args.push("play".to_string()),
+                        "pause" => args.push("pause".to_string()),
+                        "playpause" => args.push("toggle-play-pause".to_string()),
+                        "next" => args.push("next".to_string()),
+                        "prev" => args.push("previous".to_string()),
+                        "seek" if ms.is_some() => {
+                            args.push("seek".to_string());
+                            args.push(format!("{:.3}", ms.unwrap().max(0) as f64 / 1000.0));
+                        }
+                        _ => {}
+                    }
+                    if args.is_empty() {
+                        false
+                    } else {
+                        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                        run_tool(
+                            &cli.to_string_lossy(),
+                            &refs,
+                            Duration::from_secs(4),
+                            None,
+                            &[],
+                        )
+                        .await
+                        .is_ok_and(|r| r.exit_code == 0)
+                    }
                 }
-            } else {
-                false
+                Some(MacMediaBackend::NowPlayingCli(ref cli)) => {
+                    let mut args: Vec<String> = Vec::new();
+                    match action {
+                        "play" => args.push("play".to_string()),
+                        "pause" => args.push("pause".to_string()),
+                        "playpause" => args.push("togglePlayPause".to_string()),
+                        "next" => args.push("next".to_string()),
+                        "prev" => args.push("previous".to_string()),
+                        "seek" if ms.is_some() => {
+                            args.push("seek".to_string());
+                            args.push(format!("{:.3}", ms.unwrap().max(0) as f64 / 1000.0));
+                        }
+                        _ => {}
+                    }
+                    if args.is_empty() {
+                        false
+                    } else {
+                        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                        run_tool(
+                            &cli.to_string_lossy(),
+                            &refs,
+                            Duration::from_secs(4),
+                            None,
+                            &[],
+                        )
+                        .await
+                        .is_ok_and(|r| r.exit_code == 0)
+                    }
+                }
+                None => false,
             }
         } else if let Some(ref osa) = self.osascript_path {
             let app = self
@@ -769,12 +995,14 @@ return """#;
                 .filter(|a| a == "Spotify" || a == "Music")
                 .unwrap_or_else(|| "Spotify".to_string());
             let cmd = match action {
+                "play" => Some("play".to_string()),
+                "pause" => Some("pause".to_string()),
                 "playpause" => Some("playpause".to_string()),
                 "next" => Some("next track".to_string()),
                 "prev" => Some("previous track".to_string()),
                 "seek" if ms.is_some() => Some(format!(
                     "set player position to {:.3}",
-                    ms.unwrap() as f64 / 1000.0
+                    ms.unwrap().max(0) as f64 / 1000.0
                 )),
                 _ => None,
             };
@@ -799,6 +1027,11 @@ return """#;
         if action == "seek" {
             self.forget_player_position();
         }
+        if ok && used_adapter {
+            // MediaRemote commands dispatch asynchronously to the target player; wait briefly so
+            // the follow-up poll reads the updated playback state / elapsed position.
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
         self.poll(false).await;
         ok
     }
@@ -815,8 +1048,27 @@ return """#;
         };
         let sys_media = self.tracker.lock().unwrap().system_media;
         let ok = if sys_media {
-            if let Some(ref cli) = self.nowplaying_path {
-                run_tool(
+            match self.backend {
+                Some(MacMediaBackend::BundledAdapter {
+                    ref perl,
+                    ref script,
+                    ref framework,
+                }) => {
+                    let perl_s = perl.to_string_lossy();
+                    let script_s = script.to_string_lossy();
+                    let fw_s = framework.to_string_lossy();
+                    run_tool(
+                        &perl_s,
+                        &[script_s.as_ref(), fw_s.as_ref(), "send", "1"],
+                        Duration::from_secs(4),
+                        None,
+                        &[],
+                    )
+                    .await
+                    .is_ok_and(|r| r.exit_code == 0)
+                }
+                Some(MacMediaBackend::MediaControl(ref cli))
+                | Some(MacMediaBackend::NowPlayingCli(ref cli)) => run_tool(
                     &cli.to_string_lossy(),
                     &["pause"],
                     Duration::from_secs(4),
@@ -824,9 +1076,8 @@ return """#;
                     &[],
                 )
                 .await
-                .is_ok_and(|r| r.exit_code == 0)
-            } else {
-                false
+                .is_ok_and(|r| r.exit_code == 0),
+                None => false,
             }
         } else if (snap.app == "Spotify" || snap.app == "Music") && self.osascript_path.is_some()
         {
@@ -846,6 +1097,180 @@ return """#;
         };
         self.poll(false).await;
         ok
+    }
+}
+
+fn find_perl() -> Option<PathBuf> {
+    let sys_perl = Path::new("/usr/bin/perl");
+    if sys_perl.is_file() {
+        return Some(sys_perl.to_path_buf());
+    }
+    find_tool("perl")
+}
+
+fn is_valid_adapter_pair(script: &Path, framework: &Path) -> bool {
+    script.is_file() && framework.is_dir() && framework.join("MediaRemoteAdapter").exists()
+}
+
+fn canonicalize_framework_dir(framework: &Path) -> PathBuf {
+    if let (Some(parent), Some(name)) = (framework.parent(), framework.file_name())
+        && let Ok(abs_parent) = std::fs::canonicalize(parent)
+    {
+        return abs_parent.join(name);
+    }
+    framework.to_path_buf()
+}
+
+fn resolve_effective_bundle(bundle: &str, parent: &str) -> String {
+    if !parent.is_empty()
+        && (bundle.is_empty()
+            || bundle == "com.apple.WebKit.GPU"
+            || bundle.contains(".WebKit.")
+            || bundle.ends_with(".helper")
+            || bundle.contains(".helper."))
+    {
+        return parent.to_string();
+    }
+    if bundle.is_empty() && !parent.is_empty() {
+        parent.to_string()
+    } else {
+        bundle.to_string()
+    }
+}
+
+fn map_bundle_to_app_name(bundle: &str) -> String {
+    match bundle {
+        "com.apple.WebKit.GPU" | "com.apple.Safari" => "Safari".to_string(),
+        "com.google.Chrome"
+        | "com.google.Chrome.canary"
+        | "com.google.Chrome.beta" => "Chrome".to_string(),
+        "org.mozilla.firefox" | "org.mozilla.firefoxdeveloperedition" => "Firefox".to_string(),
+        "company.thebrowser.Browser" => "Arc".to_string(),
+        "com.brave.Browser" => "Brave".to_string(),
+        "com.microsoft.edgemac" => "Edge".to_string(),
+        "com.vivaldi.Vivaldi" => "Vivaldi".to_string(),
+        "com.operasoftware.Opera" => "Opera".to_string(),
+        "com.kagi.kagimacOS" => "Orion".to_string(),
+        "com.apple.Music" => "Music".to_string(),
+        "com.spotify.client" => "Spotify".to_string(),
+        "com.apple.podcasts" => "Podcasts".to_string(),
+        "com.apple.QuickTimePlayerX" => "QuickTime Player".to_string(),
+        "org.videolan.vlc" => "VLC".to_string(),
+        "com.colliderli.iina" => "IINA".to_string(),
+        "com.tidal.desktop" => "TIDAL".to_string(),
+        "com.github.th-ch.youtube-music"
+        | "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod" => {
+            "YouTube Music".to_string()
+        }
+        b if b.starts_with("com.google.Chrome.app.") => "Chrome".to_string(),
+        "" => "Mac".to_string(),
+        b => b.rsplit('.').next().unwrap_or("Mac").to_string(),
+    }
+}
+
+fn parse_supported_commands(data: &serde_json::Map<String, Value>) -> SupportedMediaCommands {
+    let mut cmds = SupportedMediaCommands::default();
+    if data
+        .get("supportsFastForward15Seconds")
+        .or_else(|| data.get("kMRMediaRemoteNowPlayingInfoSupportsFastForward15Seconds"))
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        cmds.skip_forward_15 = true;
+    }
+    if data
+        .get("supportsRewind15Seconds")
+        .or_else(|| data.get("kMRMediaRemoteNowPlayingInfoSupportsRewind15Seconds"))
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        cmds.skip_backward_15 = true;
+    }
+    if let Some(arr) = data.get("supportedCommands").and_then(|v| v.as_array()) {
+        if !arr.is_empty() {
+            cmds.known = true;
+        }
+        for entry in arr {
+            let enabled = entry.get("enabled").and_then(|v| v.as_bool()) != Some(false);
+            if !enabled {
+                continue;
+            }
+            match entry.get("id").and_then(|v| v.as_i64()) {
+                Some(0) => cmds.play = true,
+                Some(1) => cmds.pause = true,
+                Some(2) => cmds.toggle_play_pause = true,
+                Some(4) => cmds.next_track = true,
+                Some(5) => cmds.prev_track = true,
+                Some(12) => cmds.skip_backward_15 = true,
+                Some(13) => cmds.skip_forward_15 = true,
+                Some(17) => cmds.skip_forward = true,
+                Some(18) => cmds.skip_backward = true,
+                _ => {}
+            }
+        }
+    }
+    cmds
+}
+
+fn adapter_command_args(
+    action: &str,
+    ms: Option<i64>,
+    cmds: SupportedMediaCommands,
+    is_playing: bool,
+) -> Vec<String> {
+    match action {
+        "play" => vec!["send".to_string(), "0".to_string()],
+        "pause" => vec!["send".to_string(), "1".to_string()],
+        "playpause" => {
+            let id = if cmds.known && !cmds.toggle_play_pause {
+                if is_playing && cmds.pause {
+                    "1"
+                } else if !is_playing && cmds.play {
+                    "0"
+                } else {
+                    "2"
+                }
+            } else {
+                "2"
+            };
+            vec!["send".to_string(), id.to_string()]
+        }
+        "next" => {
+            let id = if cmds.known && !cmds.next_track {
+                if cmds.skip_forward {
+                    "17"
+                } else if cmds.skip_forward_15 {
+                    "13"
+                } else {
+                    "4"
+                }
+            } else {
+                "4"
+            };
+            vec!["send".to_string(), id.to_string()]
+        }
+        "prev" => {
+            let id = if cmds.known && !cmds.prev_track {
+                if cmds.skip_backward {
+                    "18"
+                } else if cmds.skip_backward_15 {
+                    "12"
+                } else {
+                    "5"
+                }
+            } else {
+                "5"
+            };
+            vec!["send".to_string(), id.to_string()]
+        }
+        "seek" => match ms {
+            Some(pos_ms) => {
+                let micros = pos_ms.max(0).saturating_mul(1000);
+                vec!["seek".to_string(), micros.to_string()]
+            }
+            None => Vec::new(),
+        },
+        _ => Vec::new(),
     }
 }
 
@@ -953,6 +1378,110 @@ mod tests {
         assert_eq!(s.app, "Music");
         assert_eq!(s.pos_ms, 12_500);
         assert_eq!(art, "");
+    }
+
+    #[tokio::test]
+    async fn parses_mediaremote_adapter_camelcase_and_skip_commands() {
+        let mon = MediaMonitor::new(StateSignal::new());
+        let now = Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 10).unwrap();
+        let json = r#"{
+            "title": "Fable 5.2 Turned a 200GB Disk...",
+            "artist": "Venoms Tech AI",
+            "bundleIdentifier": "com.apple.WebKit.GPU",
+            "parentApplicationBundleIdentifier": "com.kagi.kagimacOS",
+            "playing": true,
+            "duration": 1223.0,
+            "elapsedTime": 89.0,
+            "timestamp": "2026-12-02T10:00:08Z",
+            "supportsRewind15Seconds": true,
+            "supportsFastForward15Seconds": true,
+            "supportedCommands": [
+                {"id": 2, "enabled": true},
+                {"id": 12, "enabled": true},
+                {"id": 13, "enabled": true}
+            ]
+        }"#;
+        let snap = mon.parse_mac_system_media(json, now).await.unwrap();
+        assert_eq!(snap.app, "Orion");
+        assert_eq!(snap.title, "Fable 5.2 Turned a 200GB Disk...");
+        assert_eq!(snap.artist, "Venoms Tech AI");
+        assert!(snap.playing);
+        assert_eq!(snap.pos_ms, 91_000);
+        assert_eq!(snap.dur_ms, 1_223_000);
+        assert!(snap.can_seek);
+
+        let cmds = mon.tracker.lock().unwrap().commands;
+        assert_eq!(adapter_command_args("playpause", None, cmds, true), vec!["send", "2"]);
+        assert_eq!(adapter_command_args("next", None, cmds, true), vec!["send", "13"]);
+        assert_eq!(adapter_command_args("prev", None, cmds, true), vec!["send", "12"]);
+        assert_eq!(
+            adapter_command_args("seek", Some(45_250), cmds, true),
+            vec!["seek", "45250000"]
+        );
+
+        // Safari YouTube reports Play(0), Pause(1), SkipForward(17), SkipBackward(18), Seek(24)
+        let safari_json = r#"{
+            "title": "i abandoned the iPad",
+            "artist": "Noah Herman",
+            "bundleIdentifier": "com.apple.WebKit.GPU",
+            "parentApplicationBundleIdentifier": "com.apple.Safari",
+            "playing": true,
+            "duration": 1064.601,
+            "elapsedTime": 0.0,
+            "timestamp": "2026-12-02T10:00:08Z",
+            "supportedCommands": [
+                {"id": 0, "name": "Play", "enabled": true},
+                {"id": 1, "name": "Pause", "enabled": true},
+                {"id": 17, "name": "SkipForward", "enabled": true, "options": {"kMRMediaRemoteOptionSkipInterval": [15]}},
+                {"id": 18, "name": "SkipBackward", "enabled": true, "options": {"kMRMediaRemoteOptionSkipInterval": [15]}},
+                {"id": 24, "name": "SeekToPlaybackPosition", "enabled": true}
+            ]
+        }"#;
+        let _ = mon.parse_mac_system_media(safari_json, now).await.unwrap();
+        let safari_cmds = mon.tracker.lock().unwrap().commands;
+        assert_eq!(adapter_command_args("playpause", None, safari_cmds, true), vec!["send", "1"]);
+        assert_eq!(adapter_command_args("playpause", None, safari_cmds, false), vec!["send", "0"]);
+        assert_eq!(adapter_command_args("next", None, safari_cmds, true), vec!["send", "17"]);
+        assert_eq!(adapter_command_args("prev", None, safari_cmds, true), vec!["send", "18"]);
+
+        let spotify_json = r#"{
+            "title": "Midnight",
+            "artist": "Artist",
+            "bundleIdentifier": "com.spotify.client",
+            "playing": true,
+            "duration": 180.0,
+            "elapsedTime": 10.0,
+            "timestamp": "2026-12-02T10:00:10Z",
+            "supportedCommands": [
+                {"id": 4, "enabled": true},
+                {"id": 5, "enabled": true}
+            ]
+        }"#;
+        let spotify = mon.parse_mac_system_media(spotify_json, now).await.unwrap();
+        assert_eq!(spotify.app, "Spotify");
+        assert!(spotify.playing);
+        let cmds2 = mon.tracker.lock().unwrap().commands;
+        assert_eq!(adapter_command_args("next", None, cmds2, true), vec!["send", "4"]);
+        assert_eq!(adapter_command_args("prev", None, cmds2, true), vec!["send", "5"]);
+    }
+
+    #[test]
+    fn finds_bundled_adapter_in_app_bundle_layout() {
+        let base = std::env::temp_dir().join(format!("deskbox-mra-layout-{}", uuid::Uuid::new_v4()));
+        let exe = base.join("DeskBox.app/Contents/MacOS/deskbox");
+        let script = base.join("DeskBox.app/Contents/Resources/mediaremote-adapter.pl");
+        let fw = base.join("DeskBox.app/Contents/Frameworks/MediaRemoteAdapter.framework");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&fw).unwrap();
+        std::fs::write(&exe, b"").unwrap();
+        std::fs::write(&script, b"#!/usr/bin/perl\n").unwrap();
+        std::fs::write(fw.join("MediaRemoteAdapter"), b"").unwrap();
+
+        let found = MediaMonitor::find_bundled_adapter(Some(&exe), None).unwrap();
+        assert_eq!(found.0, std::fs::canonicalize(&script).unwrap());
+        assert_eq!(found.1, canonicalize_framework_dir(&fw));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
