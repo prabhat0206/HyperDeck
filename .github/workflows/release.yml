@@ -57,14 +57,14 @@ jobs:
 
       - name: Run release binary smoke test
         if: matrix.run_tests
-        run: python3 scripts/smoke-ci.py target/${{ matrix.target }}/release/deskbox
+        run: python3 scripts/smoke-ci.py target/${{ matrix.target }}/release/hyperdeck
 
       - name: Code-sign binary and MediaRemoteAdapter framework
         env:
           SIGN_P12_B64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
           SIGN_P12_PW: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
         run: |
-          BIN="target/${{ matrix.target }}/release/deskbox"
+          BIN="target/${{ matrix.target }}/release/hyperdeck"
           MRA_FW="target/mediaremote/MediaRemoteAdapter.framework"
           if [ -n "$SIGN_P12_B64" ] && [ -n "$SIGN_P12_PW" ]; then
             KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
@@ -77,11 +77,11 @@ jobs:
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "temp-pw" "$KEYCHAIN"
             security list-keychains -d user -s "$KEYCHAIN" login.keychain
             SIGN_ID="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/1\)/ {print $2; exit}')"
-            codesign --force --keychain "$KEYCHAIN" --sign "$SIGN_ID" -i com.prabhat.deskbox "$BIN"
+            codesign --force --keychain "$KEYCHAIN" --sign "$SIGN_ID" -i com.prabhat.hyperdeck "$BIN"
             codesign --force --deep --keychain "$KEYCHAIN" --sign "$SIGN_ID" "$MRA_FW"
             rm -f "$P12_FILE"
           else
-            codesign --force --sign - -i com.prabhat.deskbox "$BIN"
+            codesign --force --sign - -i com.prabhat.hyperdeck "$BIN"
             codesign --force --deep --sign - "$MRA_FW"
           fi
 
@@ -89,19 +89,19 @@ jobs:
         run: |
           STAGE="$RUNNER_TEMP/stage-${{ matrix.label }}"
           mkdir -p "$STAGE/scripts" "$STAGE/mediaremote"
-          cp "target/${{ matrix.target }}/release/deskbox" "$STAGE/"
+          cp "target/${{ matrix.target }}/release/hyperdeck" "$STAGE/"
           cp -a target/mediaremote/MediaRemoteAdapter.framework "$STAGE/mediaremote/"
           install -m 755 target/mediaremote/mediaremote-adapter.pl "$STAGE/mediaremote/"
           cp README.md LICENSE CONTRIBUTING.md "$STAGE/"
           cp scripts/install-macos.sh scripts/rollback-macos.sh "$STAGE/scripts/"
-          chmod +x "$STAGE/deskbox" "$STAGE/scripts/"*.sh
-          tar -C "$STAGE" -czf "deskbox-${{ matrix.label }}.tar.gz" .
+          chmod +x "$STAGE/hyperdeck" "$STAGE/scripts/"*.sh
+          tar -C "$STAGE" -czf "hyperdeck-${{ matrix.label }}.tar.gz" .
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: deskbox-${{ matrix.label }}
-          path: deskbox-${{ matrix.label }}.tar.gz
+          name: hyperdeck-${{ matrix.label }}
+          path: hyperdeck-${{ matrix.label }}.tar.gz
 
   publish:
     name: Publish GitHub Release
@@ -118,13 +118,13 @@ jobs:
       - name: Compute SHA256 checksums
         run: |
           cd dist
-          sha256sum deskbox-*.tar.gz > SHA256SUMS.txt
+          sha256sum hyperdeck-*.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/deskbox-*.tar.gz
+            dist/hyperdeck-*.tar.gz
             dist/SHA256SUMS.txt
           generate_release_notes: true

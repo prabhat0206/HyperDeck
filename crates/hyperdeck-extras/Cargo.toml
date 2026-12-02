@@ -1,0 +1,37 @@
+[package]
+name = "hyperdeck-extras"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+http.workspace = true
+libc.workspace = true
+hyperdeck-core = { path = "../hyperdeck-core" }
+hyperdeck-integrations = { path = "../hyperdeck-integrations" }
+rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+rustls-webpki.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+webpki-roots.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+hyperdeck-macos = { path = "../hyperdeck-macos" }

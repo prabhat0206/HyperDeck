@@ -4,8 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC_DIR="$ROOT/third_party/mediaremote-adapter"
 OUT_DIR="${1:-$ROOT/target/mediaremote}"
-BUILD_DIR="${DESKBOX_MRA_BUILD_DIR:-$ROOT/target/mediaremote-build}"
-ARCHS="${DESKBOX_MRA_ARCHS:-arm64;x86_64}"
+BUILD_DIR="${HYPERDECK_MRA_BUILD_DIR:-${DESKBOX_MRA_BUILD_DIR:-$ROOT/target/mediaremote-build}}"
+ARCHS="${HYPERDECK_MRA_ARCHS:-${DESKBOX_MRA_ARCHS:-arm64;x86_64}}"
 
 if [ ! -d "$SRC_DIR/src" ] || [ ! -f "$SRC_DIR/bin/mediaremote-adapter.pl" ]; then
   echo "error: vendored mediaremote-adapter missing at $SRC_DIR" >&2

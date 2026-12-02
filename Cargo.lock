@@ -491,177 +491,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "deskbox-adb"
-version = "0.10.4"
-dependencies = [
- "anyhow",
- "deskbox-core",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "deskbox-bridge"
-version = "0.10.4"
-dependencies = [
- "base64 0.22.1",
- "deskbox-core",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "deskbox-core"
-version = "0.10.4"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "cbc",
- "chrono",
- "cms",
- "der",
- "des",
- "hmac",
- "libc",
- "p12-keystore",
- "pkcs12",
- "qrcode",
- "rand 0.8.8",
- "rc2",
- "rcgen",
- "regex",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.10.9",
- "subtle",
- "thiserror",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "deskbox-extras"
-version = "0.10.4"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "chrono",
- "deskbox-core",
- "deskbox-integrations",
- "deskbox-macos",
- "futures-util",
- "http",
- "libc",
- "rand 0.8.8",
- "regex",
- "reqwest",
- "rustls",
- "rustls-pki-types",
- "rustls-webpki",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "tracing",
- "url",
- "uuid",
- "webpki-roots",
-]
-
-[[package]]
-name = "deskbox-integrations"
-version = "0.10.4"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "bytes",
- "chrono",
- "deskbox-core",
- "deskbox-macos",
- "libc",
- "rand 0.8.8",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "tokio",
- "tracing",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "deskbox-macos"
-version = "0.10.4"
-dependencies = [
- "anyhow",
- "cc",
- "deskbox-core",
- "libc",
- "rand 0.8.8",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "deskbox-server"
-version = "0.10.4"
-dependencies = [
- "anyhow",
- "axum",
- "bytes",
- "chrono",
- "deskbox-adb",
- "deskbox-bridge",
- "deskbox-core",
- "deskbox-extras",
- "deskbox-integrations",
- "deskbox-macos",
- "futures-util",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "libc",
- "regex",
- "reqwest",
- "rust-embed",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "tokio",
- "tokio-rustls",
- "tower",
- "tower-service",
- "tracing",
- "tracing-subscriber",
- "url",
-]
-
-[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1003,6 +832,177 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
+]
+
+[[package]]
+name = "hyperdeck-adb"
+version = "0.10.4"
+dependencies = [
+ "anyhow",
+ "hyperdeck-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "hyperdeck-bridge"
+version = "0.10.4"
+dependencies = [
+ "base64 0.22.1",
+ "hyperdeck-core",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hyperdeck-core"
+version = "0.10.4"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "cbc",
+ "chrono",
+ "cms",
+ "der",
+ "des",
+ "hmac",
+ "libc",
+ "p12-keystore",
+ "pkcs12",
+ "qrcode",
+ "rand 0.8.8",
+ "rc2",
+ "rcgen",
+ "regex",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.10.9",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hyperdeck-extras"
+version = "0.10.4"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "futures-util",
+ "http",
+ "hyperdeck-core",
+ "hyperdeck-integrations",
+ "hyperdeck-macos",
+ "libc",
+ "rand 0.8.8",
+ "regex",
+ "reqwest",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+ "uuid",
+ "webpki-roots",
+]
+
+[[package]]
+name = "hyperdeck-integrations"
+version = "0.10.4"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "hyperdeck-core",
+ "hyperdeck-macos",
+ "libc",
+ "rand 0.8.8",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "hyperdeck-macos"
+version = "0.10.4"
+dependencies = [
+ "anyhow",
+ "cc",
+ "hyperdeck-core",
+ "libc",
+ "rand 0.8.8",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hyperdeck-server"
+version = "0.10.4"
+dependencies = [
+ "anyhow",
+ "axum",
+ "bytes",
+ "chrono",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "hyperdeck-adb",
+ "hyperdeck-bridge",
+ "hyperdeck-core",
+ "hyperdeck-extras",
+ "hyperdeck-integrations",
+ "hyperdeck-macos",
+ "libc",
+ "regex",
+ "reqwest",
+ "rust-embed",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tower",
+ "tower-service",
+ "tracing",
+ "tracing-subscriber",
+ "url",
 ]
 
 [[package]]

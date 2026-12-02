@@ -2,26 +2,33 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP_BUNDLE="${DESKBOX_APP_BUNDLE:-/Applications/DeskBox.app}"
-AGENT_PLIST_NAME="com.prabhat.deskbox.agent.plist"
-AGENT_LABEL="com.prabhat.deskbox.agent"
-BUNDLE_ID="com.prabhat.deskbox"
+APP_BUNDLE="${HYPERDECK_APP_BUNDLE:-/Applications/HyperDeck.app}"
+AGENT_PLIST_NAME="com.prabhat.hyperdeck.agent.plist"
+AGENT_LABEL="com.prabhat.hyperdeck.agent"
+BUNDLE_ID="com.prabhat.hyperdeck"
 
-OLD_DATA_APP_DIR="$HOME/Library/Application Support/DeskBox/app"
-OLD_USER_PLIST="$HOME/Library/LaunchAgents/com.prabhat.deskbox.plist"
+LEGACY_DESKBOX_BUNDLE="/Applications/DeskBox.app"
+LEGACY_DESKBOX_AGENT_PLIST="com.prabhat.deskbox.agent.plist"
+LEGACY_DESKBOX_AGENT_LABEL="com.prabhat.deskbox.agent"
+LEGACY_DESKBOX_BUNDLE_ID="com.prabhat.deskbox"
+OLD_DESKBOX_DATA_APP_DIR="$HOME/Library/Application Support/DeskBox/app"
+OLD_DESKBOX_USER_PLIST="$HOME/Library/LaunchAgents/com.prabhat.deskbox.plist"
+
+OLD_DATA_APP_DIR="$HOME/Library/Application Support/HyperDeck/app"
+OLD_USER_PLIST="$HOME/Library/LaunchAgents/com.prabhat.hyperdeck.plist"
 LEGACY_DATA_DIR="$HOME/Library/Application Support/PhoneBox"
 LEGACY_PLIST="$HOME/Library/LaunchAgents/net.oxog.phonebox.agent.plist"
 LEGACY_BACKUP="$LEGACY_DATA_DIR/net.oxog.phonebox.agent.plist.dotnet.bak"
 LEGACY_BUNDLE_ID="net.oxog.phonebox.agent"
 
-BIN_SRC="${DESKBOX_BIN:-$ROOT/target/release/deskbox}"
-if [ ! -x "$BIN_SRC" ] && [ -x "$ROOT/deskbox" ]; then
-  BIN_SRC="$ROOT/deskbox"
+BIN_SRC="${HYPERDECK_BIN:-$ROOT/target/release/hyperdeck}"
+if [ ! -x "$BIN_SRC" ] && [ -x "$ROOT/hyperdeck" ]; then
+  BIN_SRC="$ROOT/hyperdeck"
 fi
-MRA_STAGE_DIR="${DESKBOX_MRA_DIR:-$ROOT/target/mediaremote}"
-ICO_SRC="$ROOT/crates/deskbox-server/assets/phonebox.ico"
-BIN_DST="$APP_BUNDLE/Contents/MacOS/deskbox"
-SIGN_ID="${DESKBOX_CODESIGN_ID:-${PHONEBOX_CODESIGN_ID:-631CDCD483F4AEAF1C650DCE03142D57447BE038}}"
+MRA_STAGE_DIR="${HYPERDECK_MRA_DIR:-$ROOT/target/mediaremote}"
+ICO_SRC="$ROOT/crates/hyperdeck-server/assets/phonebox.ico"
+BIN_DST="$APP_BUNDLE/Contents/MacOS/hyperdeck"
+SIGN_ID="${HYPERDECK_CODESIGN_ID:-${DESKBOX_CODESIGN_ID:-${PHONEBOX_CODESIGN_ID:-631CDCD483F4AEAF1C650DCE03142D57447BE038}}}"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 if [ "${1:-}" != "--prebuilt" ]; then
@@ -60,18 +67,27 @@ uid="$(id -u)"
 if [ -x "$BIN_DST" ]; then
   "$BIN_DST" --unregister-agent "$AGENT_PLIST_NAME" 2>/dev/null || true
 fi
+if [ -x "$LEGACY_DESKBOX_BUNDLE/Contents/MacOS/deskbox" ]; then
+  "$LEGACY_DESKBOX_BUNDLE/Contents/MacOS/deskbox" --unregister-agent "$LEGACY_DESKBOX_AGENT_PLIST" 2>/dev/null || true
+fi
 launchctl bootout "gui/$uid/$AGENT_LABEL" 2>/dev/null || true
-launchctl bootout "gui/$uid/com.prabhat.deskbox" 2>/dev/null || true
+launchctl bootout "gui/$uid/$BUNDLE_ID" 2>/dev/null || true
+launchctl bootout "gui/$uid/$LEGACY_DESKBOX_AGENT_LABEL" 2>/dev/null || true
+launchctl bootout "gui/$uid/$LEGACY_DESKBOX_BUNDLE_ID" 2>/dev/null || true
 launchctl bootout "gui/$uid/$LEGACY_BUNDLE_ID" 2>/dev/null || true
 launchctl unload "$OLD_USER_PLIST" 2>/dev/null || true
+launchctl unload "$OLD_DESKBOX_USER_PLIST" 2>/dev/null || true
 launchctl unload "$LEGACY_PLIST" 2>/dev/null || true
-rm -f "$OLD_USER_PLIST"
-rm -rf "$OLD_DATA_APP_DIR/DeskBox.app" "$OLD_DATA_APP_DIR/deskbox"
+rm -f "$OLD_USER_PLIST" "$OLD_DESKBOX_USER_PLIST"
+rm -rf "$OLD_DATA_APP_DIR/HyperDeck.app" "$OLD_DATA_APP_DIR/hyperdeck"
+rm -rf "$OLD_DESKBOX_DATA_APP_DIR/DeskBox.app" "$OLD_DESKBOX_DATA_APP_DIR/deskbox"
+rm -rf "$LEGACY_DESKBOX_BUNDLE"
 pkill -x PhoneBoxAgent 2>/dev/null || true
 pkill -x phonebox-agent 2>/dev/null || true
 pkill -x deskbox 2>/dev/null || true
+pkill -x hyperdeck 2>/dev/null || true
 for _ in $(seq 1 20); do
-  if ! pgrep -x PhoneBoxAgent >/dev/null 2>&1 && ! pgrep -x phonebox-agent >/dev/null 2>&1 && ! pgrep -x deskbox >/dev/null 2>&1; then
+  if ! pgrep -x PhoneBoxAgent >/dev/null 2>&1 && ! pgrep -x phonebox-agent >/dev/null 2>&1 && ! pgrep -x deskbox >/dev/null 2>&1 && ! pgrep -x hyperdeck >/dev/null 2>&1; then
     break
   fi
   sleep 0.25
@@ -86,24 +102,24 @@ if [ -f "$LEGACY_PLIST" ]; then
   rm -f "$LEGACY_PLIST"
 fi
 
-echo "==> Packaging DeskBox.app bundle in $APP_BUNDLE"
+echo "==> Packaging HyperDeck.app bundle in $APP_BUNDLE"
 STAGE_PARENT="$(dirname "$APP_BUNDLE")"
 mkdir -p "$STAGE_PARENT"
-STAGE_BUNDLE="$STAGE_PARENT/.DeskBox.app.tmp"
+STAGE_BUNDLE="$STAGE_PARENT/.HyperDeck.app.tmp"
 rm -rf "$STAGE_BUNDLE"
 mkdir -p \
   "$STAGE_BUNDLE/Contents/MacOS" \
   "$STAGE_BUNDLE/Contents/Resources" \
   "$STAGE_BUNDLE/Contents/Frameworks" \
   "$STAGE_BUNDLE/Contents/Library/LaunchAgents"
-install -m 755 "$BIN_SRC" "$STAGE_BUNDLE/Contents/MacOS/deskbox"
+install -m 755 "$BIN_SRC" "$STAGE_BUNDLE/Contents/MacOS/hyperdeck"
 cp -a "$MRA_STAGE_DIR/MediaRemoteAdapter.framework" "$STAGE_BUNDLE/Contents/Frameworks/MediaRemoteAdapter.framework"
 install -m 755 "$MRA_STAGE_DIR/mediaremote-adapter.pl" "$STAGE_BUNDLE/Contents/Resources/mediaremote-adapter.pl"
 
 if [ -f "$ICO_SRC" ] && command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
-  ICONSET_TMP="$(mktemp -d "${TMPDIR:-/tmp}/deskbox-iconset.XXXXXX")"
+  ICONSET_TMP="$(mktemp -d "${TMPDIR:-/tmp}/hyperdeck-iconset.XXXXXX")"
   ICON_PNG="$ICONSET_TMP/base.png"
-  ICONSET_DIR="$ICONSET_TMP/DeskBox.iconset"
+  ICONSET_DIR="$ICONSET_TMP/HyperDeck.iconset"
   mkdir -p "$ICONSET_DIR"
   if python3 - "$ICO_SRC" "$ICON_PNG" <<'PY'
 import pathlib, struct, sys
@@ -132,7 +148,7 @@ PY
       px="${spec##*:}"
       sips -z "$px" "$px" "$ICON_PNG" --out "$ICONSET_DIR/$name" >/dev/null 2>&1 || true
     done
-    iconutil -c icns "$ICONSET_DIR" -o "$STAGE_BUNDLE/Contents/Resources/DeskBox.icns" 2>/dev/null || true
+    iconutil -c icns "$ICONSET_DIR" -o "$STAGE_BUNDLE/Contents/Resources/HyperDeck.icns" 2>/dev/null || true
   fi
   rm -rf "$ICONSET_TMP"
 fi
@@ -148,11 +164,11 @@ version = sys.argv[5]
 
 info = {
     "CFBundleDevelopmentRegion": "en",
-    "CFBundleExecutable": "deskbox",
+    "CFBundleExecutable": "hyperdeck",
     "CFBundleIdentifier": bundle_id,
-    "CFBundleName": "DeskBox",
-    "CFBundleDisplayName": "DeskBox",
-    "CFBundleIconFile": "DeskBox",
+    "CFBundleName": "HyperDeck",
+    "CFBundleDisplayName": "HyperDeck",
+    "CFBundleIconFile": "HyperDeck",
     "CFBundleInfoDictionaryVersion": "6.0",
     "CFBundlePackageType": "APPL",
     "CFBundleShortVersionString": version,
@@ -166,7 +182,7 @@ with info_path.open("wb") as f:
 
 agent = {
     "Label": agent_label,
-    "BundleProgram": "Contents/MacOS/deskbox",
+    "BundleProgram": "Contents/MacOS/hyperdeck",
     "RunAtLoad": True,
     "KeepAlive": {"SuccessfulExit": False},
     "ProcessType": "Interactive",
@@ -191,7 +207,7 @@ if [ -x "$LSREGISTER" ]; then
   "$LSREGISTER" -f "$APP_BUNDLE" >/dev/null 2>&1 || true
 fi
 
-echo "==> Registering DeskBox background agent via SMAppService"
+echo "==> Registering HyperDeck background agent via SMAppService"
 "$BIN_DST" --register-agent "$AGENT_PLIST_NAME"
 
 for _ in $(seq 1 30); do
@@ -203,6 +219,6 @@ done
 
 echo "==> Cutover complete:"
 codesign -dvvv "$APP_BUNDLE" 2>&1 | grep -E "Executable|Identifier|Authority|TeamIdentifier"
-pgrep -fl deskbox
+pgrep -fl hyperdeck
 curl -fsS http://127.0.0.1:8765/api/info
 echo ""

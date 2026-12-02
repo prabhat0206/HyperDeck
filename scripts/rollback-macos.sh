@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_BUNDLE="${DESKBOX_APP_BUNDLE:-/Applications/DeskBox.app}"
-AGENT_PLIST_NAME="com.prabhat.deskbox.agent.plist"
-AGENT_LABEL="com.prabhat.deskbox.agent"
+APP_BUNDLE="${HYPERDECK_APP_BUNDLE:-/Applications/HyperDeck.app}"
+AGENT_PLIST_NAME="com.prabhat.hyperdeck.agent.plist"
+AGENT_LABEL="com.prabhat.hyperdeck.agent"
 LEGACY_DATA_DIR="$HOME/Library/Application Support/PhoneBox"
 LEGACY_PLIST="$HOME/Library/LaunchAgents/net.oxog.phonebox.agent.plist"
-DESKBOX_PLIST="$HOME/Library/LaunchAgents/com.prabhat.deskbox.plist"
+HYPERDECK_PLIST="$HOME/Library/LaunchAgents/com.prabhat.hyperdeck.plist"
 BACKUP="$LEGACY_DATA_DIR/net.oxog.phonebox.agent.plist.dotnet.bak"
 DOTNET_BIN="$LEGACY_DATA_DIR/app/PhoneBoxAgent"
 LEGACY_BUNDLE_ID="net.oxog.phonebox.agent"
-DESKBOX_BUNDLE_ID="com.prabhat.deskbox"
+HYPERDECK_BUNDLE_ID="com.prabhat.hyperdeck"
 uid="$(id -u)"
 
 if [ ! -x "$DOTNET_BIN" ]; then
@@ -22,20 +22,23 @@ if [ ! -f "$BACKUP" ]; then
   exit 1
 fi
 
-if [ -x "$APP_BUNDLE/Contents/MacOS/deskbox" ]; then
-  "$APP_BUNDLE/Contents/MacOS/deskbox" --unregister-agent "$AGENT_PLIST_NAME" 2>/dev/null || true
+if [ -x "$APP_BUNDLE/Contents/MacOS/hyperdeck" ]; then
+  "$APP_BUNDLE/Contents/MacOS/hyperdeck" --unregister-agent "$AGENT_PLIST_NAME" 2>/dev/null || true
 fi
 launchctl bootout "gui/$uid/$AGENT_LABEL" 2>/dev/null || true
-launchctl bootout "gui/$uid/$DESKBOX_BUNDLE_ID" 2>/dev/null || true
+launchctl bootout "gui/$uid/$HYPERDECK_BUNDLE_ID" 2>/dev/null || true
+launchctl bootout "gui/$uid/com.prabhat.deskbox.agent" 2>/dev/null || true
+launchctl bootout "gui/$uid/com.prabhat.deskbox" 2>/dev/null || true
 launchctl bootout "gui/$uid/$LEGACY_BUNDLE_ID" 2>/dev/null || true
-launchctl unload "$DESKBOX_PLIST" 2>/dev/null || true
+launchctl unload "$HYPERDECK_PLIST" 2>/dev/null || true
 launchctl unload "$LEGACY_PLIST" 2>/dev/null || true
-rm -f "$DESKBOX_PLIST"
+rm -f "$HYPERDECK_PLIST"
 rm -rf "$APP_BUNDLE"
+pkill -x hyperdeck 2>/dev/null || true
 pkill -x deskbox 2>/dev/null || true
 pkill -x phonebox-agent 2>/dev/null || true
 for _ in $(seq 1 20); do
-  if ! pgrep -x deskbox >/dev/null 2>&1 && ! pgrep -x phonebox-agent >/dev/null 2>&1; then
+  if ! pgrep -x hyperdeck >/dev/null 2>&1 && ! pgrep -x deskbox >/dev/null 2>&1 && ! pgrep -x phonebox-agent >/dev/null 2>&1; then
     break
   fi
   sleep 0.25

@@ -1,13 +1,13 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/deskbox-core",
-    "crates/deskbox-adb",
-    "crates/deskbox-macos",
-    "crates/deskbox-integrations",
-    "crates/deskbox-bridge",
-    "crates/deskbox-extras",
-    "crates/deskbox-server",
+    "crates/hyperdeck-core",
+    "crates/hyperdeck-adb",
+    "crates/hyperdeck-macos",
+    "crates/hyperdeck-integrations",
+    "crates/hyperdeck-bridge",
+    "crates/hyperdeck-extras",
+    "crates/hyperdeck-server",
 ]
 
 [workspace.package]
@@ -15,9 +15,9 @@ version = "0.10.4"
 edition = "2024"
 license = "MIT"
 authors = ["Prabhat Ranjan <Prabhat0206@hotmail.com>"]
-repository = "https://github.com/prabhat0206/deskbox"
-homepage = "https://github.com/prabhat0206/deskbox"
-description = "DeskBox — native Rust macOS desktop agent rewrite of PhoneBox"
+repository = "https://github.com/prabhat0206/HyperDeck"
+homepage = "https://github.com/prabhat0206/HyperDeck"
+description = "HyperDeck — native Rust macOS desktop agent rewrite of PhoneBox"
 
 [workspace.dependencies]
 anyhow = "1"
