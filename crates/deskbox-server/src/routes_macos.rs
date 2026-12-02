@@ -209,7 +209,10 @@ pub async fn post_dock_action(
             Json(serde_json::json!({ "ok": true, "snapshot": snap })).into_response()
         }
         Err(error) => {
-            let status = if error.contains("Turn on") || error.contains("Add a Mac Dock") {
+            let status = if error.contains("Turn on")
+                || error.contains("Add an Application dock")
+                || error.contains("Add a Mac Dock")
+            {
                 StatusCode::FORBIDDEN
             } else {
                 StatusCode::BAD_REQUEST

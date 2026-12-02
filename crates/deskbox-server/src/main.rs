@@ -517,6 +517,7 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
     let control_deck = ControlDeck::new(
         cfg_store.clone(),
         audio_control.clone(),
+        apps.clone(),
         media.clone(),
         spotify.clone(),
         plex.clone(),

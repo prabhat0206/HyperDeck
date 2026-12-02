@@ -476,12 +476,14 @@ impl AudioControl {
         volume: Option<i32>,
         muted: Option<bool>,
     ) -> bool {
+        let (prefix_dir, raw_id) = parse_prefixed_device_id(id_or_uid);
+        let dir_hint = is_input_hint.or(prefix_dir);
         let devs = all_audio_devices();
         let matches = |d: u32, scope: u32| -> bool {
             has_streams(d, scope)
-                && (d.to_string() == id_or_uid || device_uid(d).as_deref() == Some(id_or_uid))
+                && (d.to_string() == raw_id || device_uid(d).as_deref() == Some(raw_id))
         };
-        let (dev, scope) = match is_input_hint {
+        let (dev, scope) = match dir_hint {
             Some(true) => match devs.into_iter().find(|&d| matches(d, INPUT)) {
                 Some(d) => (d, INPUT),
                 None => return false,
@@ -566,7 +568,9 @@ impl AudioControl {
     }
 
     pub fn set_default_device(id_or_uid: &str, is_input: bool) -> bool {
-        let scope = if is_input { INPUT } else { OUTPUT };
+        let (prefix_dir, raw_id) = parse_prefixed_device_id(id_or_uid);
+        let effective_input = prefix_dir.unwrap_or(is_input);
+        let scope = if effective_input { INPUT } else { OUTPUT };
         let devs = all_audio_devices();
         let candidates: Vec<(u32, String, bool)> = devs
             .into_iter()
@@ -575,12 +579,12 @@ impl AudioControl {
                 (d, uid, has_streams(d, scope))
             })
             .collect();
-        let Some(mut dev) = find_device_match(&candidates, id_or_uid) else {
+        let Some(mut dev) = find_device_match(&candidates, raw_id) else {
             return false;
         };
         let old_out = ca_u32(AUDIO_SYSTEM_OBJECT, DEFAULT_OUTPUT, GLOBAL, 0);
         let old_sys = ca_u32(AUDIO_SYSTEM_OBJECT, DEFAULT_SYSTEM_OUTPUT, GLOBAL, 0);
-        let selector = if is_input { DEFAULT_INPUT } else { DEFAULT_OUTPUT };
+        let selector = if effective_input { DEFAULT_INPUT } else { DEFAULT_OUTPUT };
         let addr = AudioObjectPropertyAddress {
             selector,
             scope: GLOBAL,
@@ -596,7 +600,7 @@ impl AudioControl {
                 (&mut dev as *mut u32).cast::<c_void>(),
             ) == 0
         };
-        if ok && !is_input && old_out.is_some() && old_out == old_sys {
+        if ok && !effective_input && old_out.is_some() && old_out == old_sys {
             let mut sys_dev = dev;
             let sys_addr = AudioObjectPropertyAddress {
                 selector: DEFAULT_SYSTEM_OUTPUT,
@@ -615,6 +619,16 @@ impl AudioControl {
             }
         }
         ok
+    }
+}
+
+pub fn parse_prefixed_device_id(id_or_uid: &str) -> (Option<bool>, &str) {
+    if let Some(rest) = id_or_uid.strip_prefix("in:") {
+        (Some(true), rest)
+    } else if let Some(rest) = id_or_uid.strip_prefix("out:") {
+        (Some(false), rest)
+    } else {
+        (None, id_or_uid)
     }
 }
 
@@ -1224,5 +1238,8 @@ mod tests {
         ];
         assert_eq!(find_device_match(&in_candidates, "usb-headset"), Some(20));
         assert_eq!(find_device_match(&in_candidates, ""), None);
+        assert_eq!(parse_prefixed_device_id("in:usb-headset"), (Some(true), "usb-headset"));
+        assert_eq!(parse_prefixed_device_id("out:usb-headset"), (Some(false), "usb-headset"));
+        assert_eq!(parse_prefixed_device_id("usb-headset"), (None, "usb-headset"));
     }
 }

@@ -97,7 +97,7 @@ impl AppCatalog {
             .get()
             .widgets(true)
             .into_iter()
-            .any(|w| w.widget_type == Self::WIDGET_TYPE)
+            .any(|w| matches!(w.widget_type.as_str(), Self::WIDGET_TYPE | "app-dock"))
     }
 
     pub fn list(self: &Arc<Self>, warm_icons: bool) -> Vec<AppListEntry> {
@@ -181,6 +181,21 @@ impl AppCatalog {
                 });
             }
         }
+        let include_finder = self
+            .roots
+            .iter()
+            .any(|r| r == Path::new("/System/Applications"));
+        if include_finder {
+            let finder = "/System/Library/CoreServices/Finder.app";
+            if Path::new(finder).is_dir() {
+                let id = Self::id_of(finder);
+                found.entry(id.clone()).or_insert(AppEntry {
+                    id,
+                    name: "Finder".to_string(),
+                    path: finder.to_string(),
+                });
+            }
+        }
         let mut list: Vec<AppEntry> = found.values().cloned().collect();
         list.sort_by(|a, b| {
             a.name
@@ -229,6 +244,10 @@ impl AppCatalog {
         };
         if !Path::new(&app.path).is_dir() {
             return Err(format!("{} is no longer installed", app.name));
+        }
+        if crate::dock::MacDock::focus_path_if_running(&app.path) {
+            tracing::info!("app {} focused from the phone: ok", app.name);
+            return Ok(());
         }
         let ok = launch_detached("/usr/bin/open", &[&app.path]);
         tracing::info!(

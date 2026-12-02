@@ -3201,7 +3201,19 @@ fn normalize_pages(input: Vec<PageConfig>) -> (Vec<PageConfig>, HashMap<String, 
             .take()
             .unwrap_or_default()
             .into_iter()
-            .filter(|w| catalog::is_widget(&w.widget_type))
+            .filter_map(|mut w| {
+                if w.widget_type == "mac-dock" {
+                    w.widget_type = "app-dock".to_string();
+                    if w.id == "mac-dock" {
+                        w.id = "app-dock".to_string();
+                    }
+                    if let Some(ref mut opts) = w.options {
+                        opts.remove("confirmQuit");
+                        opts.entry("showDock".to_string()).or_insert(Value::Bool(true));
+                    }
+                }
+                catalog::is_widget(&w.widget_type).then_some(w)
+            })
             .collect();
         let reserved_widgets = reserve_layout_ids(
             &supported_widgets,
@@ -3477,7 +3489,15 @@ impl ConfigStore {
                         .shortcuts
                         .iter()
                         .any(|s| repair_icon(&s.icon) != s.icon);
+                let legacy_mac_dock = on_disk.pages.iter().any(|p| {
+                    p.widgets
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|w| w.widget_type == "mac-dock")
+                });
                 if !damaged_icons
+                    && !legacy_mac_dock
                     && on_disk.lan.token == cfg.lan.token
                     && on_disk.lan.webhook_token == cfg.lan.webhook_token
                 {
@@ -3878,5 +3898,38 @@ mod tests {
         assert_eq!(stale.status, 409);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalizes_legacy_mac_dock_to_app_dock() {
+        let mut w = WidgetConfig {
+            id: "mac-dock".to_string(),
+            widget_type: "mac-dock".to_string(),
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 6,
+            ..Default::default()
+        };
+        w.set_opt("control", Value::Bool(true));
+        w.set_opt("confirmQuit", Value::Bool(true));
+        w.set_opt("title", Value::String("Dock".to_string()));
+        let mut cfg = AgentConfig::default();
+        cfg.pages.push(PageConfig {
+            id: "mac".to_string(),
+            title: "Mac".to_string(),
+            enabled: true,
+            widgets: Some(vec![w]),
+            ..Default::default()
+        });
+        let norm = normalize_config(cfg, None);
+        let mac_page = norm.pages.iter().find(|p| p.id == "mac").unwrap();
+        let migrated = &mac_page.widgets.as_ref().unwrap()[0];
+        assert_eq!(migrated.widget_type, "app-dock");
+        assert_eq!(migrated.id, "app-dock");
+        assert_eq!(migrated.opt_bool("control"), Some(true));
+        assert_eq!(migrated.opt_bool("showDock"), Some(true));
+        assert!(migrated.opt("confirmQuit").is_none());
+        assert_eq!(migrated.opt_str("title"), Some("Dock"));
     }
 }

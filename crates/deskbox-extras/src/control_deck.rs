@@ -9,7 +9,11 @@ use deskbox_integrations::plex::PlexControl;
 use deskbox_integrations::spotify::SpotifyControl;
 use deskbox_integrations::tool_process::{find_tool, run_tool};
 #[cfg(target_os = "macos")]
-use deskbox_macos::audio::AudioControl;
+use deskbox_macos::apps::AppCatalog;
+#[cfg(target_os = "macos")]
+use deskbox_macos::audio::{parse_prefixed_device_id, AudioControl, AudioDeviceInfo};
+#[cfg(target_os = "macos")]
+use deskbox_macos::dock::{DockSnapshot, MacDock};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -748,6 +752,8 @@ pub struct ControlDeck {
     config: ConfigStore,
     #[cfg(target_os = "macos")]
     audio: Arc<AudioControl>,
+    #[cfg(target_os = "macos")]
+    apps: Arc<AppCatalog>,
     media: Arc<MediaMonitor>,
     spotify: Arc<SpotifyControl>,
     plex: Arc<PlexControl>,
@@ -783,6 +789,7 @@ impl ControlDeck {
     pub fn new(
         config: ConfigStore,
         #[cfg(target_os = "macos")] audio: Arc<AudioControl>,
+        #[cfg(target_os = "macos")] apps: Arc<AppCatalog>,
         media: Arc<MediaMonitor>,
         spotify: Arc<SpotifyControl>,
         plex: Arc<PlexControl>,
@@ -798,6 +805,8 @@ impl ControlDeck {
             config: config.clone(),
             #[cfg(target_os = "macos")]
             audio,
+            #[cfg(target_os = "macos")]
+            apps,
             media,
             spotify,
             plex,
@@ -853,72 +862,29 @@ impl ControlDeck {
         {
             let snap = self.audio.snapshot();
             let list = AudioControl::list_devices();
-            let mut devices = Vec::new();
-            let mut defaults = HashMap::new();
-            for dev in &list {
-                if dev.is_input {
-                    if dev.is_default {
-                        defaults.insert("input:0".to_string(), dev.id.clone());
-                    }
-                    devices.push(DeckDevice {
-                        id: dev.id.clone(),
-                        name: dev.name.clone(),
-                        direction: "input".to_string(),
-                        default: dev.is_default,
-                        volume: dev.volume,
-                        muted: if dev.is_default {
-                            AudioControl::mic_muted().unwrap_or(dev.muted)
-                        } else {
-                            dev.muted
-                        },
-                        peak: 0.0,
-                        channels: 1,
-                        can_control: dev.can_control,
-                        channel_volumes: None,
-                    });
-                } else {
-                    if dev.is_default {
-                        defaults.insert("output:0".to_string(), dev.id.clone());
-                    }
-                    let (vol, muted, can_ctrl) = if dev.is_default {
-                        snap.as_ref()
-                            .map(|s| (s.volume, s.muted, s.can_control))
-                            .unwrap_or((dev.volume, dev.muted, dev.can_control))
-                    } else {
-                        (dev.volume, dev.muted, dev.can_control)
-                    };
-                    devices.push(DeckDevice {
-                        id: dev.id.clone(),
-                        name: dev.name.clone(),
-                        direction: "output".to_string(),
-                        default: dev.is_default,
-                        volume: vol,
-                        muted,
-                        peak: 0.0,
-                        channels: 1,
-                        can_control: can_ctrl,
-                        channel_volumes: None,
-                    });
-                }
-            }
+            let mic_muted_override = AudioControl::mic_muted();
+            let (devices, defaults) = build_macos_deck_devices(
+                &list,
+                snap.as_ref().map(|s| (s.volume, s.muted, s.can_control)),
+                mic_muted_override,
+            );
             if devices.is_empty() {
                 if let Some(a) = snap {
-                    devices.push(DeckDevice {
-                        id: "default".to_string(),
-                        name: "System output".to_string(),
-                        direction: "output".to_string(),
-                        default: true,
-                        volume: a.volume,
-                        muted: a.muted,
-                        peak: 0.0,
-                        channels: 1,
-                        can_control: a.can_control,
-                        channel_volumes: None,
-                    });
                     return DeckAudio {
                         available: true,
                         error: None,
-                        devices,
+                        devices: vec![DeckDevice {
+                            id: "default".to_string(),
+                            name: "System output".to_string(),
+                            direction: "output".to_string(),
+                            default: true,
+                            volume: a.volume,
+                            muted: a.muted,
+                            peak: 0.0,
+                            channels: 1,
+                            can_control: a.can_control,
+                            channel_volumes: None,
+                        }],
                         sessions: Vec::new(),
                         defaults: None,
                     };
@@ -976,10 +942,11 @@ impl ControlDeck {
         #[cfg(target_os = "macos")]
         {
             let audio_snap = self.cached_audio();
-            let dir_hint = parse_direction_hint(direction);
+            let (prefix_dir, raw_id) = parse_prefixed_device_id(id);
+            let dir_hint = parse_direction_hint(direction).or(prefix_dir);
             let dev = audio_snap.devices.iter().find(|d| {
-                d.id == id
-                    && dir_hint.is_none_or(|is_in| (d.direction == "input") == is_in)
+                let matches_id = d.id == id || parse_prefixed_device_id(&d.id).1 == raw_id;
+                matches_id && dir_hint.is_none_or(|is_in| (d.direction == "input") == is_in)
             });
             let Some(dev) = dev else {
                 return false;
@@ -987,7 +954,7 @@ impl ControlDeck {
             let is_input = dir_hint.unwrap_or_else(|| dev.direction == "input");
             let ok = self
                 .audio
-                .set_device_state(id, Some(is_input), volume, muted);
+                .set_device_state(raw_id, Some(is_input), volume, muted);
             self.invalidate();
             ok
         }
@@ -1002,13 +969,14 @@ impl ControlDeck {
         #[cfg(target_os = "macos")]
         {
             let a = self.cached_audio();
-            let is_input = is_input_hint.unwrap_or_else(|| {
+            let (prefix_dir, raw_id) = parse_prefixed_device_id(id);
+            let is_input = is_input_hint.or(prefix_dir).unwrap_or_else(|| {
                 a.devices
                     .iter()
-                    .find(|d| d.id == id)
+                    .find(|d| d.id == id || parse_prefixed_device_id(&d.id).1 == raw_id)
                     .is_some_and(|d| d.direction == "input")
             });
-            let ok = AudioControl::set_default_device(id, is_input);
+            let ok = AudioControl::set_default_device(raw_id, is_input);
             self.invalidate();
             if ok && !is_input {
                 self.audio.refresh_after_switch();
@@ -1068,13 +1036,32 @@ impl ControlDeck {
             .iter()
             .map(|(id, at)| json!({ "id": id, "at": at }))
             .collect();
-        let actions: Vec<DeckItem> = c
+        let mut actions: Vec<DeckItem> = c
             .controls
             .actions
             .iter()
             .filter(|a| a.enabled)
             .map(|a| self.describe_action(a, &c))
             .collect();
+        #[cfg(target_os = "macos")]
+        {
+            let dock_flags = MacDock::widget_flags(&c);
+            if dock_flags.enabled {
+                let cfg_clone = c.clone();
+                let apps_clone = self.apps.clone();
+                if let Ok(dock_snap) =
+                    tokio::task::spawn_blocking(move || MacDock::snapshot(&cfg_clone, &apps_clone))
+                        .await
+                {
+                    let existing: HashSet<String> = actions.iter().map(|a| a.id.clone()).collect();
+                    for item in dock_snapshot_to_deck_items(&dock_snap, dock_flags.show_prefs) {
+                        if !existing.contains(&item.id) {
+                            actions.push(item);
+                        }
+                    }
+                }
+            }
+        }
         let shortcuts: Vec<DeckItem> = c.shortcuts.iter().map(Self::describe_shortcut).collect();
         let profiles: Vec<DeckItem> = c
             .controls
@@ -1799,6 +1786,42 @@ impl ControlDeck {
                 camera: None,
             };
         }
+        #[cfg(target_os = "macos")]
+        if id == "dock:autohide" || id == "dock:magnification" || id.starts_with("dock:app:") {
+            let (dock_action, dock_target): (&'static str, Option<String>) = if id == "dock:autohide"
+            {
+                ("autohide", None)
+            } else if id == "dock:magnification" {
+                ("magnification", None)
+            } else {
+                let app_id = id.strip_prefix("dock:app:").unwrap_or("");
+                let act = match op {
+                    "hide" => "hide",
+                    "unhide" => "unhide",
+                    "quit" => "quit",
+                    _ => "focus",
+                };
+                (act, Some(app_id.to_string()))
+            };
+            let cfg_clone = c.clone();
+            let apps_clone = self.apps.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                MacDock::act(
+                    &cfg_clone,
+                    &apps_clone,
+                    dock_action,
+                    dock_target.as_deref(),
+                    None,
+                    None,
+                )
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            return match res {
+                Ok(()) => DeckResult::ok(),
+                Err(e) => DeckResult::err(e),
+            };
+        }
         let Some(action) = c.controls.actions.iter().find(|a| a.id == id).cloned() else {
             return DeckResult::err("Choose a configured control in desktop settings");
         };
@@ -2376,6 +2399,120 @@ pub fn parse_direction_hint(direction: Option<&str>) -> Option<bool> {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn build_macos_deck_devices(
+    list: &[AudioDeviceInfo],
+    default_out_snap: Option<(i32, bool, bool)>,
+    default_mic_muted: Option<bool>,
+) -> (Vec<DeckDevice>, HashMap<String, String>) {
+    let output_ids: HashSet<&str> = list
+        .iter()
+        .filter(|d| !d.is_input)
+        .map(|d| d.id.as_str())
+        .collect();
+    let mut devices = Vec::new();
+    let mut defaults = HashMap::new();
+    for dev in list {
+        if dev.is_input {
+            let id = if output_ids.contains(dev.id.as_str()) {
+                format!("in:{}", dev.id)
+            } else {
+                dev.id.clone()
+            };
+            if dev.is_default {
+                for role_idx in ["input:0", "input:1", "input:2"] {
+                    defaults.insert(role_idx.to_string(), id.clone());
+                }
+            }
+            devices.push(DeckDevice {
+                id,
+                name: dev.name.clone(),
+                direction: "input".to_string(),
+                default: dev.is_default,
+                volume: dev.volume,
+                muted: if dev.is_default {
+                    default_mic_muted.unwrap_or(dev.muted)
+                } else {
+                    dev.muted
+                },
+                peak: 0.0,
+                channels: 1,
+                can_control: dev.can_control,
+                channel_volumes: None,
+            });
+        } else {
+            if dev.is_default {
+                for role_idx in ["output:0", "output:1", "output:2"] {
+                    defaults.insert(role_idx.to_string(), dev.id.clone());
+                }
+            }
+            let (vol, muted, can_ctrl) = if dev.is_default {
+                default_out_snap.unwrap_or((dev.volume, dev.muted, dev.can_control))
+            } else {
+                (dev.volume, dev.muted, dev.can_control)
+            };
+            devices.push(DeckDevice {
+                id: dev.id.clone(),
+                name: dev.name.clone(),
+                direction: "output".to_string(),
+                default: dev.is_default,
+                volume: vol,
+                muted,
+                peak: 0.0,
+                channels: 1,
+                can_control: can_ctrl,
+                channel_volumes: None,
+            });
+        }
+    }
+    (devices, defaults)
+}
+
+#[cfg(target_os = "macos")]
+pub fn dock_snapshot_to_deck_items(snap: &DockSnapshot, show_prefs: bool) -> Vec<DeckItem> {
+    let mut out = Vec::new();
+    if show_prefs {
+        if let Some(ref prefs) = snap.prefs {
+            out.push(DeckItem {
+                id: "dock:autohide".to_string(),
+                name: "Auto-hide Dock".to_string(),
+                kind: "app".to_string(),
+                state: Some(if prefs.autohide { "On" } else { "Off" }.to_string()),
+                available: snap.control,
+                rev: None,
+            });
+            out.push(DeckItem {
+                id: "dock:magnification".to_string(),
+                name: "Dock zoom".to_string(),
+                kind: "app".to_string(),
+                state: Some(if prefs.magnification { "On" } else { "Off" }.to_string()),
+                available: snap.control,
+                rev: None,
+            });
+        }
+    }
+    for item in &snap.items {
+        let state = if item.active {
+            "Active"
+        } else if item.running && item.hidden {
+            "Hidden"
+        } else if item.running {
+            "Running"
+        } else {
+            "Pinned"
+        };
+        out.push(DeckItem {
+            id: format!("dock:app:{}", item.id),
+            name: item.name.clone(),
+            kind: "app".to_string(),
+            state: Some(state.to_string()),
+            available: snap.control,
+            rev: None,
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2393,5 +2530,103 @@ mod tests {
         assert_eq!(parse_direction_hint(Some("input")), Some(true));
         assert_eq!(parse_direction_hint(Some("OUTPUT")), Some(false));
         assert_eq!(parse_direction_hint(None), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn disambiguates_dual_stream_uids_and_populates_all_role_defaults() {
+        let list = vec![
+            AudioDeviceInfo {
+                id: "usb-headset-uid".into(),
+                name: "USB Headset".into(),
+                is_default: true,
+                is_input: false,
+                volume: 60,
+                muted: false,
+                can_control: true,
+            },
+            AudioDeviceInfo {
+                id: "usb-headset-uid".into(),
+                name: "USB Headset".into(),
+                is_default: true,
+                is_input: true,
+                volume: 80,
+                muted: false,
+                can_control: true,
+            },
+            AudioDeviceInfo {
+                id: "mic-only".into(),
+                name: "Desk Mic".into(),
+                is_default: false,
+                is_input: true,
+                volume: 75,
+                muted: false,
+                can_control: true,
+            },
+        ];
+        let (devs, defs) = build_macos_deck_devices(&list, None, None);
+        assert_eq!(devs[0].id, "usb-headset-uid");
+        assert_eq!(devs[0].direction, "output");
+        assert_eq!(devs[1].id, "in:usb-headset-uid");
+        assert_eq!(devs[1].direction, "input");
+        assert_eq!(devs[2].id, "mic-only");
+        assert_eq!(defs.get("output:0").map(String::as_str), Some("usb-headset-uid"));
+        assert_eq!(defs.get("output:1").map(String::as_str), Some("usb-headset-uid"));
+        assert_eq!(defs.get("output:2").map(String::as_str), Some("usb-headset-uid"));
+        assert_eq!(defs.get("input:0").map(String::as_str), Some("in:usb-headset-uid"));
+        assert_eq!(defs.get("input:1").map(String::as_str), Some("in:usb-headset-uid"));
+        assert_eq!(defs.get("input:2").map(String::as_str), Some("in:usb-headset-uid"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn converts_dock_snapshot_into_app_dock_deck_items() {
+        use deskbox_macos::dock::{DockAppItem, DockPrefs};
+
+        let snap = DockSnapshot {
+            supported: true,
+            control: true,
+            prefs: Some(DockPrefs {
+                autohide: true,
+                magnification: false,
+                edge: "bottom".into(),
+                tile_size: 48.0,
+            }),
+            items: vec![
+                DockAppItem {
+                    id: "abc123".into(),
+                    name: "Finder".into(),
+                    bundle_id: "com.apple.finder".into(),
+                    path: "/System/Library/CoreServices/Finder.app".into(),
+                    pid: Some(100),
+                    pinned: true,
+                    running: true,
+                    active: true,
+                    hidden: false,
+                },
+                DockAppItem {
+                    id: "def456".into(),
+                    name: "Safari".into(),
+                    bundle_id: "com.apple.Safari".into(),
+                    path: "/Applications/Safari.app".into(),
+                    pid: None,
+                    pinned: true,
+                    running: false,
+                    active: false,
+                    hidden: false,
+                },
+            ],
+        };
+        let items = dock_snapshot_to_deck_items(&snap, true);
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[0].id, "dock:autohide");
+        assert_eq!(items[0].state.as_deref(), Some("On"));
+        assert_eq!(items[1].id, "dock:magnification");
+        assert_eq!(items[1].state.as_deref(), Some("Off"));
+        assert_eq!(items[2].id, "dock:app:abc123");
+        assert_eq!(items[2].kind, "app");
+        assert_eq!(items[2].state.as_deref(), Some("Active"));
+        assert_eq!(items[3].id, "dock:app:def456");
+        assert_eq!(items[3].state.as_deref(), Some("Pinned"));
     }
 }

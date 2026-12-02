@@ -328,6 +328,7 @@ async fn setup_fixture() -> TestFixture {
     let control_deck = ControlDeck::new(
         cfg_store.clone(),
         audio_control.clone(),
+        apps.clone(),
         media.clone(),
         spotify.clone(),
         plex.clone(),
@@ -1456,4 +1457,30 @@ async fn phase4_bridge_controls_rules_and_extras_routes() {
         .await
         .unwrap();
     assert_eq!(default_bad["ok"], false);
+
+    let default_prefixed_bad: Value = client
+        .post(format!(
+            "http://127.0.0.1:{}/api/controls/command/default?id=in:nonexistent&op=all",
+            fx.local_port
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(default_prefixed_bad["ok"], false);
+
+    let dock_act_gated: Value = client
+        .post(format!(
+            "http://127.0.0.1:{}/api/controls/command/action?id=dock:autohide&op=focus",
+            fx.local_port
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(dock_act_gated["ok"], false);
 }

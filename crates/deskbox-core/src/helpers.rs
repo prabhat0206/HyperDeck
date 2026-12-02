@@ -297,13 +297,19 @@ pub fn stack_children(parent: &WidgetConfig) -> Vec<StackChild> {
         .enumerate()
         .filter_map(|(idx, item)| {
             let obj = item.as_object()?;
-            let wtype = obj.get("type")?.as_str()?;
+            let raw_type = obj.get("type")?.as_str()?;
+            let wtype = if raw_type == "mac-dock" {
+                "app-dock"
+            } else {
+                raw_type
+            };
             if wtype == "stack" || wtype == "command" || !crate::catalog::is_widget(wtype) {
                 return None;
             }
             let id = obj
                 .get("id")
                 .and_then(|v| v.as_str())
+                .map(|s| if raw_type == "mac-dock" && s == "mac-dock" { "app-dock" } else { s })
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("card-{}", idx));
             let enabled = obj.get("enabled").and_then(|v| v.as_bool()) != Some(false)

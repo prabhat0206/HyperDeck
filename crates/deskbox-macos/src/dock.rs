@@ -254,27 +254,61 @@ pub fn merge_dock_items(
     items
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DockWidgetFlags {
+    pub enabled: bool,
+    pub control: bool,
+    pub show_running: bool,
+    pub show_prefs: bool,
+}
+
 pub struct MacDock;
 
 impl MacDock {
-    pub fn widget_flags(cfg: &AgentConfig) -> (bool, bool, bool) {
+    pub fn widget_flags(cfg: &AgentConfig) -> DockWidgetFlags {
         let widgets = cfg.widgets(true);
-        let enabled = widgets.iter().any(|w| w.widget_type == "mac-dock");
-        let control = widgets
+        let matching: Vec<_> = widgets
             .iter()
-            .any(|w| w.widget_type == "mac-dock" && w.opt_bool("control") == Some(true));
-        let show_running = widgets
+            .filter(|w| {
+                matches!(w.widget_type.as_str(), "app-dock" | "mac-dock")
+                    && w.opt_bool("showDock") != Some(false)
+            })
+            .collect();
+        let enabled = !matching.is_empty();
+        let control = matching
             .iter()
-            .any(|w| w.widget_type == "mac-dock" && w.opt_bool("showRunning") != Some(false));
-        (enabled, control, show_running)
+            .any(|w| w.opt_bool("control") != Some(false));
+        let show_running = matching
+            .iter()
+            .any(|w| w.opt_bool("showRunning") != Some(false));
+        let show_prefs = matching
+            .iter()
+            .any(|w| w.opt_bool("showPrefs") != Some(false));
+        DockWidgetFlags {
+            enabled,
+            control,
+            show_running,
+            show_prefs,
+        }
+    }
+
+    pub fn focus_path_if_running(path: &str) -> bool {
+        let target = norm_path(path);
+        if target.is_empty() {
+            return false;
+        }
+        read_running_apps()
+            .into_iter()
+            .find(|r| norm_path(&r.path) == target)
+            .is_some_and(|r| call_app_action(r.pid, "focus"))
     }
 
     pub fn snapshot(cfg: &AgentConfig, apps: &AppCatalog) -> DockSnapshot {
-        let (_enabled, control, show_running) = Self::widget_flags(cfg);
+        let flags = Self::widget_flags(cfg);
         let items = merge_dock_items(
             read_pinned_tiles(None),
             read_running_apps(),
-            show_running,
+            flags.show_running,
         );
         let known: Vec<(String, String)> = items
             .iter()
@@ -284,7 +318,7 @@ impl MacDock {
         apps.ensure_known_apps(&known);
         DockSnapshot {
             supported: true,
-            control,
+            control: flags.control,
             prefs: read_prefs(),
             items,
         }
@@ -298,13 +332,13 @@ impl MacDock {
         pid: Option<i32>,
         value: Option<&str>,
     ) -> Result<(), String> {
-        let (enabled, control, _show_running) = Self::widget_flags(cfg);
-        if !enabled {
-            return Err("Add a Mac Dock widget to an enabled page first".to_string());
+        let flags = Self::widget_flags(cfg);
+        if !flags.enabled {
+            return Err("Add an Application dock widget to an enabled page first".to_string());
         }
-        if !control {
+        if !flags.control {
             return Err(
-                "Turn on \"Allow Dock & app actions from the phone\" in the Mac Dock widget's settings"
+                "Turn on \"Allow macOS Dock actions from the phone\" in the widget's settings"
                     .to_string(),
             );
         }
@@ -511,5 +545,55 @@ mod tests {
         assert!(prefs.is_some(), "expected DockPrefs from com.apple.dock");
         let running = read_running_apps();
         assert!(!running.is_empty(), "expected at least Finder in running GUI apps");
+    }
+
+    #[test]
+    fn widget_flags_supports_app_dock_and_respects_gates() {
+        use deskbox_core::config::{PageConfig, WidgetConfig};
+        use serde_json::Value;
+
+        let mut cfg = AgentConfig::default();
+        assert_eq!(
+            MacDock::widget_flags(&cfg),
+            DockWidgetFlags {
+                enabled: false,
+                control: false,
+                show_running: false,
+                show_prefs: false,
+            }
+        );
+
+        let mut w = WidgetConfig {
+            id: "app-dock".into(),
+            widget_type: "app-dock".into(),
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 6,
+            ..Default::default()
+        };
+        w.set_opt("control", Value::Bool(false));
+        w.set_opt("showPrefs", Value::Bool(false));
+        cfg.pages.push(PageConfig {
+            id: "mac".into(),
+            title: "Mac".into(),
+            enabled: true,
+            widgets: Some(vec![w]),
+            ..Default::default()
+        });
+        assert_eq!(
+            MacDock::widget_flags(&cfg),
+            DockWidgetFlags {
+                enabled: true,
+                control: false,
+                show_running: true,
+                show_prefs: false,
+            }
+        );
+
+        let w_mut = cfg.pages[0].widgets.as_mut().unwrap().get_mut(0).unwrap();
+        w_mut.set_opt("control", Value::Bool(true));
+        w_mut.set_opt("showDock", Value::Bool(false));
+        assert!(!MacDock::widget_flags(&cfg).enabled);
     }
 }
