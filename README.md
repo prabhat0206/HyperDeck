@@ -8,15 +8,22 @@ It implements full HTTP, HTTPS/TLS, SSE, WebSocket, and ADB wire compatibility w
 
 ## Highlights
 
-- **~9.8× lower physical memory footprint**: **11–12 MB** `footprint` on Apple Silicon (`21–30 MB` RSS) vs **117 MB** (127 MB peak) for the original `.NET 10` agent.
-- **Zero steady-state `fork()`/`exec` overhead**: Uses Mach `host_statistics64`, `IOAccelerator`/`AppleSMC`, `libproc`, Darwin `IPPROTO_ICMP` `SOCK_DGRAM`, CoreAudio property listeners, and a persistent TCP client to ADB (`127.0.0.1:5037`) instead of spawning external commands every second.
-- **<1% idle/streaming CPU & 5.4× smaller binary**: ~21 MB stripped LTO release binary with 15 OS threads and `0.9%` CPU during live `1 Hz` SSE panel streaming.
+- **Low, bounded physical memory footprint**: **~21 MB** `phys_footprint` (`20.7 MB` peak, `0` leaks) on Apple Silicon for the full `DeskBox.app` bundle vs **117 MB** (127 MB peak) for the original `.NET 10` agent.
+- **Zero steady-state `fork()`/`exec` & low-churn polling**: Uses Mach `host_statistics64`, `IOAccelerator`/`AppleSMC`, `libproc`, Darwin `IPPROTO_ICMP` `SOCK_DGRAM`, CoreAudio property listeners, `ConfigStore::get_arc()` zero-clone reads, cached Dock plist / telemetry JSON state, native `libmalloc` zone pressure relief (`malloc_zone_pressure_relief`), and a persistent TCP client to ADB (`127.0.0.1:5037`).
+- **<1% idle/streaming CPU & compact binary**: Stripped LTO release binary with `0.9%` CPU during live `1 Hz` SSE panel streaming and a clean `-[NSApplication run]` + coalesced `NSTimer` AppKit menu bar loop with instant main-queue shutdown wake-up.
+- **macOS Liquid Glass Settings UI & Native Theme Sync**: Live macOS appearance (`Light` / `Dark`), system accent color (including Graphite), and Reduce Transparency detection on `GET /api/info` powering a macOS-only Liquid Glass studio (`settings.html`) with feature-wise collapsible sidebar groups and an Apple-style Widget Gallery popup.
 - **Full parity across all 167 upstream `(method, path)` routes**:
-  - **Core & Security**: `ConfigStore` (0600 permissions, JSONC support, `X-Config-Version` conflict checks, secret redaction), `PushStore` (`data.json` persistence + 50-event ring buffer), ECDSA P-256 `lan-cert.pfx` pairing/TLS pinning, and `RequestGate` across Local HTTP (`:8765`), USB HTTPS (`adb reverse`), and optional Wi-Fi HTTPS (`:8766`).
-  - **macOS Native**: Apple Silicon CPU/GPU/temp telemetry, CoreAudio volume/device control, `libproc` process manager, `.app` icon catalog, `CGEvent` trackpad gestures & keyboard/shortcut runner, dictation, and `CGSession` lock sync.
-  - **AI & Developer Integrations**: Discord Unix IPC voice/chat/screen-share, AI session watchers (`Claude`, `Codex`, `Grok`, `Cursor`, `Pi`, `GentleShell`, `Antigravity`, `OpenCode`), quota & GitHub GraphQL monitors, interactive phone approval hooks (`Claude`, `Codex`, `Cursor`, `WorkBuddy`, `Pi`), `MediaMonitor` + LRCLIB lyrics + Spotify PKCE + Plex.
+  - **Core & Security**: `ConfigStore` (`Arc<AgentConfig>` read-lock fast path, `0600` permissions, JSONC support, `X-Config-Version` conflict checks, secret redaction), `PushStore` (`data.json` persistence + 50-event ring buffer), ECDSA P-256 `lan-cert.pfx` pairing/TLS pinning, and `RequestGate` across Local HTTP (`:8765`), USB HTTPS (`adb reverse`), and optional Wi-Fi HTTPS (`:8766`).
+  - **macOS Native**: Apple Silicon CPU/GPU/temp telemetry, CoreAudio input/output volume & `in:`/`out:` device switching, AppKit Dock control (`app-dock`), `libproc` process manager, `.app` icon catalog, `CGEvent` trackpad gestures & keyboard/shortcut runner, dictation, and `CGSession` lock sync.
+  - **AI & Developer Integrations**: Discord Unix IPC voice/chat/screen-share, AI session watchers (`Claude`, `Codex`, `Grok`, `Cursor`, `Pi`, `GentleShell`, `Antigravity`, `OpenCode`, `Warp`), quota & GitHub GraphQL monitors, interactive phone approval hooks (`Claude`, `Codex`, `Cursor`, `WorkBuddy`, `Pi`), bundled `MediaRemoteAdapter.framework` Now Playing (`MediaMonitor`) + LRCLIB lyrics + Spotify PKCE + Plex.
   - **Bridge, Control Deck & Widget Backends**: Clipboard sync SSE + OTP-extracting macOS notifications, `RuleEngine` (`WhileActive` undo, sustain/cooldown), `ChargeGuard`, OBS WebSocket 5, MQTT 3.1.1 over TCP/TLS/WebSocket, Home Assistant, Docker/Podman, Calendar ICS, RSS/Atom feeds, Photos/Immich, RTSP cameras, Steam/OtherGames, Slack, Device Batteries, and Stocks/Guba.
-  - **Optional Menu Bar**: Run with `--menu-bar` for an AppKit `NSStatusBar` tray icon or `--no-menu-bar` for headless `launchd` operation.
+  - **Menu Bar & Launchd Agent**: Automatic AppKit `NSStatusBar` tray icon inside `DeskBox.app` (`--menu-bar` / `--no-menu-bar` overrides) with `SMAppService` background agent management.
+
+## macOS Runtime & Memory Architecture
+
+- **AppKit Run Loop (`crates/deskbox-macos/src/menubar_shim.m`)**: `pb_menubar_run` runs standard `-[NSApplication run]` driven by a coalesced 1s `NSTimer` (`tolerance: 0.25`) on `NSRunLoopCommonModes` instead of manual event-loop polling, paired with thread-safe `pb_menubar_stop()` (`dispatch_async` + `NSEventTypeApplicationDefined` wake-up) for instantaneous (`~0.25s`) shutdown and restart.
+- **Zero-Clone Config & Cached Polls (`crates/deskbox-core/src/config.rs`, `system.rs`, `dock.rs`, `apps.rs`, `rule_engine.rs`)**: Background 1–2 Hz loops read shared `Arc<AgentConfig>` references via `ConfigStore::get_arc()`, reuse `iflist2` socket buffers, and cache serialized rule keys, disk/GPU JSON payloads, and `com.apple.dock.plist` pinned tiles by `(path, mtime, len)`.
+- **Periodic `libmalloc` Purging (`crates/deskbox-server/src/main.rs`)**: Calls macOS `malloc_zone_pressure_relief(NULL, 0)` (`purge_unused_memory()`) shortly after startup and every 60s to return unused `Malloc Small` magazine pages cleanly while remaining compatible with Instruments, `leaks`, and `heap`.
 
 ## Workspace Architecture
 

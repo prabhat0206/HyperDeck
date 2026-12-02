@@ -79,7 +79,7 @@ impl PrivacyMonitor {
         tokio::spawn(async move {
             let mut last_log: Option<String> = None;
             loop {
-                let (want_mic, want_cam) = Self::wanted(&self.cfg.get());
+                let (want_mic, want_cam) = Self::wanted(&self.cfg.get_arc());
                 if !want_mic && !want_cam {
                     *self.snap.write().unwrap() = None;
                     last_log = None;

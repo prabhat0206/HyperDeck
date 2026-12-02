@@ -649,7 +649,7 @@ impl SessionMonitor {
     }
 
     pub async fn poll_once(&self) {
-        let cfg = self.config.get();
+        let cfg = self.config.get_arc();
         let share_claude_titles = cfg.claude.share_session_titles;
         let extra_dirs_cfg = cfg.claude.extra_credential_dirs.clone();
         let wb_on = cfg.work_buddy.sessions;

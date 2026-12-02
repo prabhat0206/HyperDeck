@@ -16,7 +16,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::os::fd::AsRawFd;
 use std::path::Path;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -45,6 +45,7 @@ pub struct SystemMonitor {
     page_size: u64,
     run_id: String,
     seq: AtomicI64,
+    gpu_gen: AtomicU64,
     snap: RwLock<Option<PcSnapshot>>,
     os_gpus: RwLock<Option<Vec<GpuInfo>>>,
     cpu_temp: RwLock<Option<f64>>,
@@ -65,6 +66,7 @@ impl SystemMonitor {
             page_size,
             run_id,
             seq: AtomicI64::new(0),
+            gpu_gen: AtomicU64::new(1),
             snap: RwLock::new(None),
             os_gpus: RwLock::new(None),
             cpu_temp: RwLock::new(None),
@@ -94,10 +96,14 @@ impl SystemMonitor {
 
         tokio::spawn(async move {
             let (mut idle0, mut total0) = read_cpu_times();
-            let chosen0 = self.cfg.get().ping.adapters;
-            let mut net0 = read_net_bytes(&chosen0);
+            let mut iflist_buf = Vec::new();
+            let cfg0 = self.cfg.get_arc();
+            let mut net0 = read_net_bytes(&mut iflist_buf, &cfg0.ping.adapters);
             let mut t0 = Instant::now();
             let mut tick = 0u64;
+            let mut cached_disk_vals: Vec<Value> = Vec::new();
+            let mut cached_gpu_gen: u64 = 0;
+            let mut cached_gpu_vals: Vec<Value> = Vec::new();
 
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -114,8 +120,8 @@ impl SystemMonitor {
                 idle0 = idle1;
                 total0 = total1;
 
-                let chosen = self.cfg.get().ping.adapters;
-                let net1 = read_net_bytes(&chosen);
+                let cfg_now = self.cfg.get_arc();
+                let net1 = read_net_bytes(&mut iflist_buf, &cfg_now.ping.adapters);
                 let t1 = Instant::now();
                 let secs = t1.duration_since(t0).as_secs_f64().max(0.001);
                 let (down, up) = network_rates(&net0, &net1, secs);
@@ -124,38 +130,34 @@ impl SystemMonitor {
 
                 if tick.is_multiple_of(15) {
                     let d = read_disks();
+                    cached_disk_vals = d.iter().filter_map(|item| serde_json::to_value(item).ok()).collect();
                     *self.disks.write().unwrap() = d;
                 }
                 tick = tick.wrapping_add(1);
 
+                let cur_gpu_gen = self.gpu_gen.load(Ordering::Acquire);
+                if cur_gpu_gen != cached_gpu_gen {
+                    cached_gpu_gen = cur_gpu_gen;
+                    let live_gpu_temp = *self.gpu_temp.read().unwrap();
+                    let guard = self.os_gpus.read().unwrap();
+                    cached_gpu_vals = guard
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter_map(|g| {
+                            if g.integrated && g.vendor.as_deref() == Some("apple") {
+                                let mut copy = g.clone();
+                                copy.temp = live_gpu_temp.or(copy.temp);
+                                serde_json::to_value(&copy).ok()
+                            } else {
+                                serde_json::to_value(g).ok()
+                            }
+                        })
+                        .collect();
+                }
+
                 let (used_bytes, total_bytes) = read_memory_bytes(self.mem_total_bytes, self.page_size);
-                let live_gpu_temp = *self.gpu_temp.read().unwrap();
-                let gpus_vec: Vec<GpuInfo> = self
-                    .os_gpus
-                    .read()
-                    .unwrap()
-                    .clone()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|mut g| {
-                        if g.integrated && g.vendor.as_deref() == Some("apple") {
-                            g.temp = live_gpu_temp.or(g.temp);
-                        }
-                        g
-                    })
-                    .collect();
-                let gpu_vals: Vec<Value> = gpus_vec
-                    .iter()
-                    .filter_map(|g| serde_json::to_value(g).ok())
-                    .collect();
-                let first_gpu = gpu_vals.first().cloned();
-                let disk_vals: Vec<Value> = self
-                    .disks
-                    .read()
-                    .unwrap()
-                    .iter()
-                    .filter_map(|d| serde_json::to_value(d).ok())
-                    .collect();
+                let first_gpu = cached_gpu_vals.first().cloned();
 
                 let seq = self.seq.fetch_add(1, Ordering::AcqRel) + 1;
                 let snap = PcSnapshot {
@@ -167,9 +169,9 @@ impl SystemMonitor {
                     gpu: first_gpu,
                     net_down_bps: down.round(),
                     net_up_bps: up.round(),
-                    disks: disk_vals,
+                    disks: cached_disk_vals.clone(),
                     uptime_sec: read_uptime_sec(),
-                    gpus: Some(gpu_vals),
+                    gpus: Some(cached_gpu_vals.clone()),
                     cpu_power: None,
                     seq,
                     run_id: Some(self.run_id.clone()),
@@ -196,6 +198,7 @@ impl SystemMonitor {
                 })
                 .collect();
             *self.os_gpus.write().unwrap() = if merged.is_empty() { None } else { Some(merged) };
+            self.gpu_gen.fetch_add(1, Ordering::Release);
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
     }
@@ -217,13 +220,25 @@ impl SystemMonitor {
                 match handle.read() {
                     Ok((c, g)) => {
                         *self.cpu_temp.write().unwrap() = c;
-                        *self.gpu_temp.write().unwrap() = g;
+                        {
+                            let mut prev_gpu = self.gpu_temp.write().unwrap();
+                            if *prev_gpu != g {
+                                *prev_gpu = g;
+                                self.gpu_gen.fetch_add(1, Ordering::Release);
+                            }
+                        }
                         tokio::time::sleep(Duration::from_secs(2)).await;
                     }
                     Err(e) => {
                         tracing::debug!("apple-smc: {}", e);
                         *self.cpu_temp.write().unwrap() = None;
-                        *self.gpu_temp.write().unwrap() = None;
+                        {
+                            let mut prev_gpu = self.gpu_temp.write().unwrap();
+                            if prev_gpu.is_some() {
+                                *prev_gpu = None;
+                                self.gpu_gen.fetch_add(1, Ordering::Release);
+                            }
+                        }
                         smc = None;
                         tokio::time::sleep(Duration::from_secs(30)).await;
                     }
@@ -310,7 +325,7 @@ pub fn read_uptime_sec() -> i64 {
     (now_sec - tv.tv_sec as i64).max(0)
 }
 
-fn read_all_nics_iflist2() -> Vec<NicMeta> {
+fn read_all_nics_iflist2_into(buf: &mut Vec<u8>, chosen_filter: Option<&[String]>) -> Vec<NicMeta> {
     let mut mib = [CTL_NET, libc::PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0];
     let mut len: usize = 0;
     if unsafe {
@@ -327,7 +342,9 @@ fn read_all_nics_iflist2() -> Vec<NicMeta> {
     {
         return Vec::new();
     }
-    let mut buf = vec![0u8; len];
+    if buf.len() < len {
+        buf.resize(len, 0);
+    }
     if unsafe {
         libc::sysctl(
             mib.as_mut_ptr(),
@@ -352,6 +369,10 @@ fn read_all_nics_iflist2() -> Vec<NicMeta> {
         let msg_type = buf[off + 3];
         if msg_type == RTM_IFINFO2 && msglen >= 160 {
             let flags = i32::from_ne_bytes([buf[off + 8], buf[off + 9], buf[off + 10], buf[off + 11]]);
+            if (flags & libc::IFF_UP) == 0 || (flags & libc::IFF_LOOPBACK) != 0 {
+                off += msglen;
+                continue;
+            }
             let idx = u16::from_ne_bytes([buf[off + 12], buf[off + 13]]) as u32;
             let if_type = buf[off + 32];
             let rx = u64::from_ne_bytes(buf[off + 96..off + 104].try_into().unwrap());
@@ -359,11 +380,15 @@ fn read_all_nics_iflist2() -> Vec<NicMeta> {
             let mut name_buf = [0 as c_char; libc::IF_NAMESIZE + 1];
             let ptr = unsafe { libc::if_indextoname(idx, name_buf.as_mut_ptr()) };
             if !ptr.is_null() {
-                let name = unsafe { CStr::from_ptr(name_buf.as_ptr()) }
-                    .to_string_lossy()
-                    .into_owned();
+                let raw_name = unsafe { CStr::from_ptr(name_buf.as_ptr()) }.to_string_lossy();
+                if let Some(chosen) = chosen_filter {
+                    if !is_counted_nic(&raw_name, flags, if_type, chosen) {
+                        off += msglen;
+                        continue;
+                    }
+                }
                 out.push(NicMeta {
-                    name,
+                    name: raw_name.into_owned(),
                     flags,
                     if_type,
                     rx,
@@ -374,6 +399,11 @@ fn read_all_nics_iflist2() -> Vec<NicMeta> {
         off += msglen;
     }
     out
+}
+
+fn read_all_nics_iflist2() -> Vec<NicMeta> {
+    let mut buf = Vec::new();
+    read_all_nics_iflist2_into(&mut buf, None)
 }
 
 fn active_ip_interface_names() -> HashSet<String> {
@@ -456,22 +486,20 @@ pub fn list_network_adapters() -> Vec<NetworkAdapterInfo> {
     out
 }
 
-fn read_net_bytes(chosen: &[String]) -> HashMap<String, NetTotals> {
+fn read_net_bytes(buf: &mut Vec<u8>, chosen: &[String]) -> HashMap<String, NetTotals> {
     let active = active_ip_interface_names();
     let mut map = HashMap::new();
-    for nic in read_all_nics_iflist2() {
+    for nic in read_all_nics_iflist2_into(buf, Some(chosen)) {
         if !active.contains(&nic.name) {
             continue;
         }
-        if is_counted_nic(&nic.name, nic.flags, nic.if_type, chosen) {
-            map.insert(
-                nic.name,
-                NetTotals {
-                    rx: nic.rx,
-                    tx: nic.tx,
-                },
-            );
-        }
+        map.insert(
+            nic.name,
+            NetTotals {
+                rx: nic.rx,
+                tx: nic.tx,
+            },
+        );
     }
     map
 }

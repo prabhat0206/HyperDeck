@@ -34,7 +34,7 @@ Log of features, platform integrations, and fixes implemented in **DeskBox** (`d
   - Added Objective-C AppKit Dock reader (`com.apple.dock.plist` pinned tiles + `NSWorkspace.runningApplications` including Finder), app `focus`/`open`/`hide`/`unhide`/`quit`, `System Events` Dock toggles (`autohide`, `magnification`, `edge`), `builtin:dock-autohide`, and `/api/dock` + `/api/dock/{action}` endpoints.
   - Bridged live macOS Dock apps (`Active`/`Running`/`Hidden`/`Pinned`) and `Auto-hide Dock` / `Dock zoom` toggles into `ControlDeck` as `app-dock` actions so `PhoneBox-0.10.4.apk` renders and controls the Dock natively with zero black screen, plus automatic `mac-dock` -> `app-dock` migration and running-app focusing in `AppCatalog`.
 
-### 5. macOS Native Theme Sync, Liquid Glass Settings UI & Studio Redesign (Uncommitted)
+### 5. macOS Native Theme Sync, Liquid Glass Settings UI & Studio Redesign (`ed9f1ae`)
 - **Native macOS appearance & accent detection** (`crates/deskbox-macos/src/theme_shim.m`, `theme.rs`, `crates/deskbox-server/src/routes_core.rs`):
   - Queries live macOS `AppleInterfaceStyle`, `AppleAccentColor` (including Graphite `-1` and Multicolor), `NSColor.controlAccentColor` in sRGB hex, WCAG foreground contrast ink, and `NSWorkspace.accessibilityDisplayShouldReduceTransparency`.
   - Exposes `"macosTheme"` on `GET /api/info` exclusively under `#[cfg(target_os = "macos")]` (omitted on Windows and Linux), updating automatically every 5s without restarting the agent.
@@ -44,11 +44,19 @@ Log of features, platform integrations, and fixes implemented in **DeskBox** (`d
 - **Ergonomic Settings studio workflow** (`crates/deskbox-server/assets/settings.html`):
   - Added a lightweight live status strip (AI session count, rules status with quick Pause/Resume, and Now Playing badge when active).
   - Made the navigation sidebar collapsible both **feature-wise** (accordion feature groups collapsed by default with item counts, persisting expand/collapse state and auto-expanding on search or route navigation) and as a whole sidebar via `#navToggleBtn` in the header.
-  - Redesigned the `Pages` editor with a single-row horizontal drag-to-reorder page switcher strip above a unified Liquid Glass Studio Card (`#peHead` + `#stage`), dedicated right-hand `Inspector` (`#peRest`), a single **`Add a widget`** button on `.stage-bar`, and an Apple-style **Widget Gallery popup sheet** (`#widgetGallery`) with category sidebar, live search, proportional miniature widget preview blocks, and click-empty-cell targeting.
+  - Redesigned the `Pages` editor with a single-row horizontal drag-to-reorder page switcher strip above symmetric, edge-aligned Liquid Glass Studio (`#peHead` + `#stage`) and `Inspector` (`#peRest`) cards, a single **`Add a widget`** button on `.stage-bar`, and an Apple-style **Widget Gallery popup sheet** (`#widgetGallery`) with category sidebar, live search, proportional miniature widget preview blocks, and click-empty-cell targeting.
   - Added Shortcuts search filter (`#deckSearch`) and `⌘K` / `/` settings search shortcut.
+
+### 6. macOS Menu Bar Run Loop & Memory/Allocation Optimization
+- **Native `-[NSApplication run]` menu bar loop** (`crates/deskbox-macos/src/menubar_shim.m`, `menubar.rs`, `crates/deskbox-server/src/main.rs`):
+  - Replaced the manual `0.5s` `nextEventMatchingMask:` polling loop in `pb_menubar_run` with standard `-[NSApplication run]` driven by a coalesced 1s `NSTimer` (`tolerance: 0.25`) on `NSRunLoopCommonModes`, added thread-safe `pb_menubar_stop()` (`dispatch_async` + `NSEventTypeApplicationDefined` wake-up) wired to `shutdown_notify` for instant shutdown, and fixed Objective-C MRC retain/release lifecycles.
+- **Zero-clone `ConfigStore::get_arc()` & polling allocation reduction** (`crates/deskbox-core/src/config.rs`, `crates/deskbox-macos/src/system.rs`, `dock.rs`, `apps.rs`, `privacy.rs`, `crates/deskbox-extras/src/rule_engine.rs`, `crates/deskbox-integrations/src/sessions.rs`):
+  - Stored `Arc<AgentConfig>` inside `ConfigStore` with a read-lock `get_arc()` fast path, switched hot 1–2 Hz loops (`RuleEngine`, `SystemMonitor`, `SessionMonitor`, `PrivacyMonitor`, session lock monitor) away from full `AgentConfig` cloning, cached serialized `RuleEngine` rule keys, `SystemMonitor` disk/GPU JSON values, `com.apple.dock.plist` pinned tiles by `(path, mtime, len)`, `AppCatalog::ensure_known_apps` read-checks, and reusable `iflist2` NIC buffers.
+- **Native macOS `libmalloc` magazine purging** (`crates/deskbox-macos/src/menubar_shim.m`, `lib.rs`, `crates/deskbox-server/src/main.rs`):
+  - Exposed `purge_unused_memory()` (`malloc_zone_pressure_relief(NULL, 0)`) and scheduled periodic 60s dirty-page relief to keep `Malloc Small` fragmentation minimal.
 
 ---
 
-## Documentation Added (Uncommitted)
-- `ROADMAP.md`: Planned phases for Realtime Voice Talk with OpenClaw, OpenClaw sessions & phone approvals, deferred companion APK icon/widget updates, menu-bar run loop polish, and Windows/Linux OS theme parity.
+## Documentation
+- `ROADMAP.md`: Planned phases for Realtime Voice Talk with OpenClaw, OpenClaw sessions & phone approvals, deferred companion APK icon/widget updates, and Windows/Linux OS theme parity.
 - `ACHEIVE.md`: Living log of DeskBox features implemented to date.

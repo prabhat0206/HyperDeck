@@ -150,17 +150,36 @@ impl AppCatalog {
         if entries.is_empty() {
             return;
         }
+        let mut missing: Vec<(&str, &str, String)> = Vec::new();
+        {
+            let by_id = self.by_id.read().unwrap();
+            let extra = self.extra_by_id.read().unwrap();
+            for (name, path) in entries {
+                if path.is_empty() {
+                    continue;
+                }
+                let id = Self::id_of(path);
+                if !extra.contains_key(&id) && !by_id.contains_key(&id) {
+                    missing.push((name.as_str(), path.as_str(), id));
+                }
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
         let mut extra = self.extra_by_id.write().unwrap();
-        for (name, path) in entries {
-            if path.is_empty() || !Path::new(path).exists() {
+        for (name, path, id) in missing {
+            if extra.contains_key(&id) || !Path::new(path).exists() {
                 continue;
             }
-            let id = Self::id_of(path);
-            extra.entry(id.clone()).or_insert_with(|| AppEntry {
-                id,
-                name: name.clone(),
-                path: path.clone(),
-            });
+            extra.insert(
+                id.clone(),
+                AppEntry {
+                    id,
+                    name: name.to_string(),
+                    path: path.to_string(),
+                },
+            );
         }
     }
 

@@ -2,7 +2,7 @@ use crate::batteries::BatteryMonitor;
 use crate::calendar::CalendarMonitor;
 use crate::obs::ObsMonitor;
 use chrono::{DateTime, Datelike, Local, NaiveTime, Timelike, Weekday};
-use deskbox_core::config::{ConfigStore, RuleConfig};
+use deskbox_core::config::{AgentConfig, ConfigStore, RuleConfig};
 use deskbox_core::paths::now_unix_ms;
 use deskbox_core::push::{PushItem, PushStore};
 use deskbox_core::state::{BatteryTracker, PhoneBatteryReport};
@@ -43,6 +43,11 @@ struct EngineCache {
     procs: Option<(i64, HashSet<String>)>,
     idle: Option<(i64, f64)>,
     front: Option<(i64, Option<String>)>,
+    rules: Option<(
+        Arc<AgentConfig>,
+        Arc<Vec<(String, RuleConfig)>>,
+        Arc<HashSet<String>>,
+    )>,
 }
 
 pub struct RuleEngine {
@@ -174,21 +179,41 @@ impl RuleEngine {
     }
 
     pub fn evaluate_at(&self, now_mono: i64, local_clock: DateTime<Local>, now_unix: i64) {
-        let rules: Vec<RuleConfig> = self
-            .config
-            .get()
-            .rules
-            .into_iter()
-            .filter(|r| r.enabled)
-            .collect();
-        let mut keys: Vec<(String, RuleConfig)> = Vec::with_capacity(rules.len());
-        let mut key_set: HashSet<String> = HashSet::with_capacity(rules.len());
-        for r in rules {
-            let k = serde_json::to_string(&r).unwrap_or_else(|_| r.id.clone());
-            if key_set.insert(k.clone()) {
-                keys.push((k, r));
+        let cfg_now = self.config.get_arc();
+        let (keys, key_set) = {
+            let mut c = self.cache.lock().unwrap();
+            if let Some((ref cached_cfg, ref cached_keys, ref cached_set)) = c.rules {
+                if Arc::ptr_eq(cached_cfg, &cfg_now) {
+                    (Arc::clone(cached_keys), Arc::clone(cached_set))
+                } else {
+                    let mut keys_vec: Vec<(String, RuleConfig)> = Vec::new();
+                    let mut set: HashSet<String> = HashSet::new();
+                    for r in cfg_now.rules.iter().filter(|r| r.enabled) {
+                        let k = serde_json::to_string(r).unwrap_or_else(|_| r.id.clone());
+                        if set.insert(k.clone()) {
+                            keys_vec.push((k, r.clone()));
+                        }
+                    }
+                    let keys = Arc::new(keys_vec);
+                    let key_set = Arc::new(set);
+                    c.rules = Some((Arc::clone(&cfg_now), Arc::clone(&keys), Arc::clone(&key_set)));
+                    (keys, key_set)
+                }
+            } else {
+                let mut keys_vec: Vec<(String, RuleConfig)> = Vec::new();
+                let mut set: HashSet<String> = HashSet::new();
+                for r in cfg_now.rules.iter().filter(|r| r.enabled) {
+                    let k = serde_json::to_string(r).unwrap_or_else(|_| r.id.clone());
+                    if set.insert(k.clone()) {
+                        keys_vec.push((k, r.clone()));
+                    }
+                }
+                let keys = Arc::new(keys_vec);
+                let key_set = Arc::new(set);
+                c.rules = Some((Arc::clone(&cfg_now), Arc::clone(&keys), Arc::clone(&key_set)));
+                (keys, key_set)
             }
-        }
+        };
         let paused = self.paused_until().is_some();
 
         let to_remove: Vec<String> = {
@@ -214,7 +239,7 @@ impl RuleEngine {
         }
 
         let mut active = Vec::new();
-        for (key, rule) in keys {
+        for (key, rule) in keys.iter() {
             {
                 let mut states = self.states.lock().unwrap();
                 states
@@ -227,13 +252,13 @@ impl RuleEngine {
                     });
             }
 
-            let (holds, detail) = if Self::allowed(&rule, &local_clock) {
-                self.check(&rule, now_mono, local_clock, now_unix)
+            let (holds, detail) = if Self::allowed(rule, &local_clock) {
+                self.check(rule, now_mono, local_clock, now_unix)
             } else {
                 (false, String::new())
             };
 
-            let sustain_ms = (Self::sustain_sec(&rule) as i64) * 1000;
+            let sustain_ms = (Self::sustain_sec(rule) as i64) * 1000;
             let cooldown_ms = (rule.cooldown_min as i64) * 60_000;
             let cooled = self
                 .fired
@@ -249,7 +274,7 @@ impl RuleEngine {
             }
             let (transition, is_active_now) = {
                 let mut states = self.states.lock().unwrap();
-                let st = states.get_mut(&key).unwrap();
+                let st = states.get_mut(key).unwrap();
                 if holds {
                     st.false_since = 0;
                     if st.true_since == 0 {
@@ -282,18 +307,18 @@ impl RuleEngine {
                 Transition::Fire => {
                     self.fired.lock().unwrap().insert(rule.id.clone(), now_mono);
                     tracing::info!("rule {} fired ({})", rule.id, detail);
-                    self.do_action(&rule, &detail);
+                    self.do_action(rule, &detail);
                 }
                 Transition::End => {
                     tracing::info!("rule {} ended", rule.id);
                     if rule.while_active {
-                        self.undo(&rule);
+                        self.undo(rule);
                     }
                 }
                 Transition::None => {}
             }
             if is_active_now {
-                active.push(rule.id);
+                active.push(rule.id.clone());
             }
         }
         *self.active_ids.write().unwrap() = active;
@@ -412,7 +437,7 @@ impl RuleEngine {
             "shortcut" => {
                 if let Some(sc_id) = r.shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty())
                 {
-                    let cfg_now = self.config.get();
+                    let cfg_now = self.config.get_arc();
                     if r.while_active {
                         if let Some(target) = cfg_now.shortcuts.iter().find(|s| s.id == sc_id) {
                             if (target.toggle || target.cmd == "builtin:mute")
@@ -444,7 +469,7 @@ impl RuleEngine {
                 }
             }
             "shortcut" => {
-                let cfg_now = self.config.get();
+                let cfg_now = self.config.get_arc();
                 let Some(sc_id) = r.shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty())
                 else {
                     return;

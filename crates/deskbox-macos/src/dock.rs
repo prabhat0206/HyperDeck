@@ -8,6 +8,8 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 unsafe extern "C" {
     fn pb_dock_running_apps_json() -> *mut c_char;
@@ -97,17 +99,47 @@ pub fn read_running_apps() -> Vec<RawRunningApp> {
     serde_json::from_str(&json).unwrap_or_default()
 }
 
+struct PinnedPlistCache {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    len: u64,
+    tiles: Vec<RawPinnedTile>,
+}
+
+static PINNED_PLIST_CACHE: OnceLock<Mutex<Option<PinnedPlistCache>>> = OnceLock::new();
+
 pub fn read_pinned_tiles(plist_override: Option<&Path>) -> Vec<RawPinnedTile> {
     let path = plist_override
         .map(Path::to_path_buf)
         .unwrap_or_else(dock_plist_path);
+    let meta = std::fs::metadata(&path).ok();
+    let modified = meta.as_ref().and_then(|m| m.modified().ok());
+    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    if plist_override.is_none() {
+        let cache = PINNED_PLIST_CACHE.get_or_init(|| Mutex::new(None));
+        if let Some(ref c) = *cache.lock().unwrap() {
+            if c.path == path && c.modified == modified && c.len == len {
+                return c.tiles.clone();
+            }
+        }
+    }
     let Ok(cpath) = CString::new(path.to_string_lossy().as_bytes()) else {
         return Vec::new();
     };
     let Some(json) = take_cstr(unsafe { pb_dock_read_plist_apps_json(cpath.as_ptr()) }) else {
         return Vec::new();
     };
-    serde_json::from_str(&json).unwrap_or_default()
+    let tiles: Vec<RawPinnedTile> = serde_json::from_str(&json).unwrap_or_default();
+    if plist_override.is_none() {
+        let cache = PINNED_PLIST_CACHE.get_or_init(|| Mutex::new(None));
+        *cache.lock().unwrap() = Some(PinnedPlistCache {
+            path,
+            modified,
+            len,
+            tiles: tiles.clone(),
+        });
+    }
+    tiles
 }
 
 fn norm_path(p: &str) -> String {

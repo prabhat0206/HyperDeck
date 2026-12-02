@@ -56,16 +56,7 @@ Items deferred until we update and ship a companion Android APK build (remember 
 
 ---
 
-## 4. macOS Agent Performance & Runtime Polish
-
-- **Fix Menu Bar Run Loop Retention** (`crates/deskbox-macos/src/menubar_shim.m`):
-  - Replace the manual `0.5s` `nextEventMatchingMask:untilDate:` polling loop in `pb_menubar_run` with `-[NSApplication run]` driven by a repeating `NSTimer` so CoreFoundation/AppKit stops accumulating `_dispatch_continuation_alloc_from_heap` entries and Mach ports over long uptimes.
-- **Memory & Allocator Tuning**:
-  - Evaluate purging allocator options (`mimalloc` / `jemalloc`) or reducing short-lived polling allocations to minimize `libmalloc` `Malloc Small` fragmentation after bursty session/dock polls.
-
----
-
-## 5. Native OS Theme & Material Parity (Windows & Linux)
+## 4. Native OS Theme & Material Parity (Windows & Linux)
 
 The Settings Web UI's live OS appearance/accent tracking and **Liquid Glass** theme option are scoped to **macOS** first. Upcoming cross-platform parity will extend `/api/info` and `settings.html` to follow each desktop OS's native theme:
 

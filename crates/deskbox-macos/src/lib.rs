@@ -41,6 +41,11 @@ use serde_json::Value;
 use std::sync::Arc;
 
 #[cfg(target_os = "macos")]
+pub fn purge_unused_memory() -> usize {
+    menubar::purge_unused_memory()
+}
+
+#[cfg(target_os = "macos")]
 pub struct MacTelemetryProvider {
     pub system: Arc<system::SystemMonitor>,
     pub ping: Arc<system::PingMonitor>,

@@ -50,7 +50,7 @@ use deskbox_macos::dictation::Dictation;
 use deskbox_macos::input::{KeySender, MacKeyboard};
 use deskbox_macos::lock::{MacIdleProvider, MacSessionLock};
 use deskbox_macos::menubar::{
-    can_run_menu_bar, menu_bar_wanted, register_bundle_agent, run_menu_bar,
+    can_run_menu_bar, menu_bar_wanted, register_bundle_agent, request_menu_bar_stop, run_menu_bar,
     unregister_bundle_agent,
 };
 use deskbox_macos::pasteboard::LazyPasteboard;
@@ -758,8 +758,9 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
     let lock_sd = shutdown_notify.clone();
     let _lock_handle = tokio::spawn(async move {
         let mut warned = false;
+        let mut purge_ticks: u32 = 50; // trigger first malloc zone relief ~10s after boot, then every 60s
         loop {
-            if lock_cfg.get().display.follow_computer_lock {
+            if lock_cfg.get_arc().display.follow_computer_lock {
                 let available = lock_adb.sync_session(false).await;
                 if !available && !warned {
                     tracing::warn!(
@@ -770,6 +771,11 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
             } else {
                 lock_adb.reset_session();
                 warned = false;
+            }
+            purge_ticks = purge_ticks.saturating_add(1);
+            if purge_ticks >= 60 {
+                purge_ticks = 0;
+                deskbox_macos::purge_unused_memory();
             }
             tokio::select! {
                 _ = lock_sd.notified() => break,
@@ -808,12 +814,13 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
         sd_sig.notify_waiters();
     });
 
-    // Also mirror shutdown_notify (e.g. POST /api/restart) into menu_stopped
+    // Also mirror shutdown_notify (e.g. POST /api/restart) into menu_stopped and wake AppKit run loop
     let sd_watch = shutdown_notify.clone();
     let ms_watch = menu_stopped.clone();
     tokio::spawn(async move {
         sd_watch.notified().await;
         ms_watch.store(true, Ordering::Release);
+        request_menu_bar_stop();
     });
 
     RunningAgent {

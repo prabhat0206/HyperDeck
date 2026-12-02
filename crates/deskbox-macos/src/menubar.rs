@@ -7,6 +7,8 @@ type PollCb = extern "C" fn(out_connected: *mut c_int, ctx: *mut c_void) -> c_in
 
 unsafe extern "C" {
     fn pb_menubar_can_run() -> c_int;
+    fn pb_menubar_stop();
+    fn pb_malloc_trim() -> usize;
     fn pb_menubar_run(
         version_utf8: *const c_char,
         callback: MenuCb,
@@ -90,6 +92,14 @@ pub fn can_run_menu_bar() -> bool {
     unsafe { pb_menubar_can_run() != 0 }
 }
 
+pub fn request_menu_bar_stop() {
+    unsafe { pb_menubar_stop() }
+}
+
+pub fn purge_unused_memory() -> usize {
+    unsafe { pb_malloc_trim() }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_menu_bar(
     version: &str,
@@ -133,6 +143,17 @@ pub fn register_bundle_agent(plist_name: &str) -> Result<(), String> {
     } else {
         let end = err_buf.iter().position(|&b| b == 0).unwrap_or(err_buf.len());
         Err(String::from_utf8_lossy(&err_buf[..end]).into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menubar_stop_and_purge_are_safe_when_idle() {
+        request_menu_bar_stop();
+        let _ = purge_unused_memory();
     }
 }
 

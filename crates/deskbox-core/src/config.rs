@@ -3385,7 +3385,7 @@ fn migrate_legacy(p: &mut PageConfig) {
 pub const CONFLICT_MSG: &str = "The settings were changed in another tab or window after this one loaded them. Reload the page to see them; the changes made here were not saved.";
 
 struct ConfigState {
-    config: AgentConfig,
+    config: Arc<AgentConfig>,
     stamp: i64,
     seen: i64,
 }
@@ -3401,12 +3401,12 @@ impl ConfigStore {
         let store = Self {
             path,
             state: Arc::new(RwLock::new(ConfigState {
-                config: normalize_config(AgentConfig::default(), None),
+                config: Arc::new(normalize_config(AgentConfig::default(), None)),
                 stamp: 0,
                 seen: 0,
             })),
         };
-        let _ = store.get();
+        let _ = store.get_arc();
         store
     }
 
@@ -3419,7 +3419,7 @@ impl ConfigStore {
     }
 
     pub fn version(&self) -> i64 {
-        let _ = self.get();
+        let _ = self.get_arc();
         self.state.read().unwrap().seen
     }
 
@@ -3435,7 +3435,20 @@ impl ConfigStore {
         expected != self.version()
     }
 
-    pub fn get(&self) -> AgentConfig {
+    pub fn get_arc(&self) -> Arc<AgentConfig> {
+        let disk_stamp = file_mtime_dotnet_ticks(&self.path);
+        {
+            let st = self.state.read().unwrap();
+            match disk_stamp {
+                Some(stamp) if stamp == st.stamp && stamp == st.seen => {
+                    return Arc::clone(&st.config);
+                }
+                None => {
+                    return Arc::clone(&st.config);
+                }
+                _ => {}
+            }
+        }
         let mut st = self.state.write().unwrap();
         if let Some(stamp) = file_mtime_dotnet_ticks(&self.path) {
             st.seen = stamp;
@@ -3443,7 +3456,7 @@ impl ConfigStore {
                 match std::fs::read_to_string(&self.path) {
                     Ok(text) => match parse_config_jsonc(&text) {
                         Ok(cfg) => {
-                            st.config = normalize_config(cfg, None);
+                            st.config = Arc::new(normalize_config(cfg, None));
                             st.stamp = stamp;
                         }
                         Err(e) => {
@@ -3464,19 +3477,23 @@ impl ConfigStore {
                 }
             }
         }
-        st.config.clone()
+        Arc::clone(&st.config)
+    }
+
+    pub fn get(&self) -> AgentConfig {
+        (*self.get_arc()).clone()
     }
 
     pub fn persist_generated(&self) {
         let (cfg, version) = {
-            let _ = self.get();
+            let _ = self.get_arc();
             let st = self.state.read().unwrap();
             let v = if st.stamp == 0 && !self.path.exists() {
                 st.seen
             } else {
                 st.stamp
             };
-            (st.config.clone(), v)
+            (Arc::clone(&st.config), v)
         };
 
         if let Ok(text) = std::fs::read_to_string(&self.path) {
@@ -3505,7 +3522,7 @@ impl ConfigStore {
                 }
             }
         }
-        if let Ok(json) = serde_json::to_string_pretty(&cfg) {
+        if let Ok(json) = serde_json::to_string_pretty(&*cfg) {
             let _ = self.save(&json, Some(version));
         }
     }
@@ -3618,14 +3635,14 @@ impl ConfigStore {
             .map_err(|e| SaveError::BadRequest(format!("Could not write config: {}", e)))?;
         bump_file_mtime_if_not_newer(&self.path, before);
         let saved_version = file_mtime_dotnet_ticks(&self.path).unwrap_or(before + 10);
-        st.config = cfg;
+        st.config = Arc::new(cfg);
         st.stamp = saved_version;
         st.seen = saved_version;
         Ok(saved_version)
     }
 
     pub fn preserve_secrets(&self, proposed: &mut AgentConfig) {
-        let stored = self.get();
+        let stored = self.get_arc();
         if proposed.steam.api_key.is_none() && stored.steam.api_key.is_some() {
             proposed.steam.api_key = stored.steam.api_key.clone();
         }
@@ -3931,5 +3948,30 @@ mod tests {
         assert_eq!(migrated.opt_bool("showDock"), Some(true));
         assert!(migrated.opt("confirmQuit").is_none());
         assert_eq!(migrated.opt_str("title"), Some("Dock"));
+    }
+
+    #[test]
+    fn get_arc_reuses_arc_until_config_changes() {
+        let dir = std::env::temp_dir().join(format!("pb_cfg_arc_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        write_private_atomic(&path, crate::paths::DEFAULT_MACOS_CONFIG.as_bytes()).unwrap();
+
+        let store = ConfigStore::new(path);
+        let a1 = store.get_arc();
+        let a2 = store.get_arc();
+        assert!(Arc::ptr_eq(&a1, &a2));
+
+        let v1 = store.version();
+        let mut next = (*a1).clone();
+        next.weather.city = "Cupertino".to_string();
+        store
+            .save(&serde_json::to_string_pretty(&next).unwrap(), Some(v1))
+            .unwrap();
+
+        let a3 = store.get_arc();
+        assert!(!Arc::ptr_eq(&a1, &a3));
+        assert_eq!(a3.weather.city, "Cupertino");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

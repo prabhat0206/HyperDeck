@@ -1,6 +1,8 @@
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ServiceManagement/ServiceManagement.h>
+#include <dispatch/dispatch.h>
+#include <malloc/malloc.h>
 #include <pthread.h>
 #include <string.h>
 
@@ -9,14 +11,31 @@ typedef int (*pb_menubar_poll_t)(int *out_connected, void *ctx);
 
 @interface PBMenuDelegate : NSObject <NSApplicationDelegate>
 @property (nonatomic, assign) pb_menubar_cb_t callback;
+@property (nonatomic, assign) pb_menubar_poll_t pollFn;
 @property (nonatomic, assign) void *ctx;
-@property (nonatomic, strong) NSMenu *menu;
+@property (nonatomic, retain) NSMenu *menu;
+@property (nonatomic, retain) NSMenuItem *statusItem;
+@property (nonatomic, retain) NSTimer *pollTimer;
+@property (nonatomic, assign) int lastConn;
 @property (nonatomic, assign) int quitRequested;
+@property (nonatomic, assign) int stopped;
 - (void)menuClicked:(id)sender;
 - (void)closeMenu:(id)sender;
+- (void)onPollTimer:(NSTimer *)timer;
+- (void)stopRunLoop;
 @end
 
+static pthread_mutex_t g_menubar_lock = PTHREAD_MUTEX_INITIALIZER;
+static PBMenuDelegate *g_active_delegate = nil;
+
 @implementation PBMenuDelegate
+- (void)dealloc {
+    [_pollTimer invalidate];
+    [_pollTimer release];
+    [_statusItem release];
+    [_menu release];
+    [super dealloc];
+}
 - (void)menuClicked:(id)sender {
     if (self.callback && [sender isKindOfClass:[NSMenuItem class]]) {
         int tag = (int)[(NSMenuItem *)sender tag];
@@ -29,12 +48,58 @@ typedef int (*pb_menubar_poll_t)(int *out_connected, void *ctx);
         [self.menu cancelTracking];
     }
 }
+- (void)onPollTimer:(NSTimer *)timer {
+    (void)timer;
+    @autoreleasepool {
+        if (self.stopped) {
+            return;
+        }
+        int connected = 0;
+        int should_stop = self.pollFn ? self.pollFn(&connected, self.ctx) : 1;
+        if (should_stop) {
+            [self stopRunLoop];
+            return;
+        }
+        if (connected != self.lastConn && self.statusItem) {
+            self.lastConn = connected;
+            [self.statusItem setTitle:(connected ? @"Phone connected" : @"Waiting for a phone…")];
+        }
+    }
+}
+- (void)stopRunLoop {
+    if (self.stopped) {
+        return;
+    }
+    self.stopped = 1;
+    if (self.pollTimer) {
+        [self.pollTimer invalidate];
+        self.pollTimer = nil;
+    }
+    if (self.menu) {
+        [self.menu cancelTracking];
+    }
+    NSApplication *app = [NSApplication sharedApplication];
+    [app stop:nil];
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                       location:NSZeroPoint
+                                  modifierFlags:0
+                                      timestamp:0
+                                   windowNumber:0
+                                        context:nil
+                                        subtype:0
+                                          data1:0
+                                          data2:0];
+    if (wake) {
+        [app postEvent:wake atStart:YES];
+    }
+}
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     (void)sender;
     self.quitRequested = 1;
     if (self.callback) {
         self.callback(5, self.ctx);
     }
+    [self stopRunLoop];
     return NSTerminateCancel;
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
@@ -59,6 +124,25 @@ int pb_menubar_can_run(void) {
     return 1;
 }
 
+void pb_menubar_stop(void) {
+    pthread_mutex_lock(&g_menubar_lock);
+    PBMenuDelegate *del = g_active_delegate ? [g_active_delegate retain] : nil;
+    pthread_mutex_unlock(&g_menubar_lock);
+    if (!del) {
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            [del stopRunLoop];
+            [del release];
+        }
+    });
+}
+
+size_t pb_malloc_trim(void) {
+    return malloc_zone_pressure_relief(NULL, 0);
+}
+
 void pb_menubar_run(
     const char *version_utf8,
     pb_menubar_cb_t callback,
@@ -71,7 +155,9 @@ void pb_menubar_run(
 
         PBMenuDelegate *del = [[PBMenuDelegate alloc] init];
         del.callback = callback;
+        del.pollFn = poll_fn;
         del.ctx = ctx;
+        del.lastConn = -1;
         [app setDelegate:del];
 
         NSMenu *menu = [[NSMenu alloc] init];
@@ -84,38 +170,46 @@ void pb_menubar_run(
         NSMenuItem *hdrItem = [[NSMenuItem alloc] initWithTitle:verTitle action:nil keyEquivalent:@""];
         [hdrItem setEnabled:NO];
         [menu addItem:hdrItem];
+        [hdrItem release];
 
         NSMenuItem *statusItem = [[NSMenuItem alloc] initWithTitle:@"Waiting for a phone…" action:nil keyEquivalent:@""];
         [statusItem setEnabled:NO];
         [menu addItem:statusItem];
+        del.statusItem = statusItem;
+        [statusItem release];
         [menu addItem:[NSMenuItem separatorItem]];
 
         NSMenuItem *openItem = [[NSMenuItem alloc] initWithTitle:@"Open Settings" action:@selector(menuClicked:) keyEquivalent:@","];
         [openItem setTag:1];
         [openItem setTarget:del];
         [menu addItem:openItem];
+        [openItem release];
 
         NSMenuItem *restartItem = [[NSMenuItem alloc] initWithTitle:@"Restart Agent" action:@selector(menuClicked:) keyEquivalent:@""];
         [restartItem setTag:2];
         [restartItem setTarget:del];
         [menu addItem:restartItem];
+        [restartItem release];
         [menu addItem:[NSMenuItem separatorItem]];
 
         NSMenuItem *logItem = [[NSMenuItem alloc] initWithTitle:@"Show Log" action:@selector(menuClicked:) keyEquivalent:@""];
         [logItem setTag:3];
         [logItem setTarget:del];
         [menu addItem:logItem];
+        [logItem release];
 
         NSMenuItem *cfgItem = [[NSMenuItem alloc] initWithTitle:@"Open Config Folder" action:@selector(menuClicked:) keyEquivalent:@""];
         [cfgItem setTag:4];
         [cfgItem setTarget:del];
         [menu addItem:cfgItem];
+        [cfgItem release];
         [menu addItem:[NSMenuItem separatorItem]];
 
         NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit DeskBox" action:@selector(menuClicked:) keyEquivalent:@"q"];
         [quitItem setTag:5];
         [quitItem setTarget:del];
         [menu addItem:quitItem];
+        [quitItem release];
 
         NSStatusBar *bar = [NSStatusBar systemStatusBar];
         NSStatusItem *barItem = [bar statusItemWithLength:NSVariableStatusItemLength];
@@ -127,33 +221,40 @@ void pb_menubar_run(
             [[barItem button] setTitle:@"DeskBox"];
         }
         [barItem setMenu:menu];
+        [menu release];
 
-        [app finishLaunching];
+        int initConn = 0;
+        int alreadyStopped = poll_fn ? poll_fn(&initConn, ctx) : 1;
+        if (!alreadyStopped) {
+            del.lastConn = initConn;
+            [del.statusItem setTitle:(initConn ? @"Phone connected" : @"Waiting for a phone…")];
 
-        int lastConn = -1;
-        for (int tick = 0;; tick++) {
-            @autoreleasepool {
-                int connected = 0;
-                int should_stop = poll_fn ? poll_fn(&connected, ctx) : 1;
-                if (should_stop) {
-                    [menu cancelTracking];
-                    break;
-                }
-                if (tick % 2 == 0 && connected != lastConn) {
-                    lastConn = connected;
-                    [statusItem setTitle:(connected ? @"Phone connected" : @"Waiting for a phone…")];
-                }
-                NSDate *until = [NSDate dateWithTimeIntervalSinceNow:0.5];
-                NSEvent *ev = [app nextEventMatchingMask:NSEventMaskAny
-                                               untilDate:until
-                                                  inMode:NSDefaultRunLoopMode
-                                                 dequeue:YES];
-                if (ev) {
-                    [app sendEvent:ev];
-                }
-            }
+            NSTimer *timer = [NSTimer timerWithTimeInterval:1.0
+                                                     target:del
+                                                   selector:@selector(onPollTimer:)
+                                                   userInfo:nil
+                                                    repeats:YES];
+            [timer setTolerance:0.25];
+            [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+            del.pollTimer = timer;
+
+            pthread_mutex_lock(&g_menubar_lock);
+            g_active_delegate = [del retain];
+            pthread_mutex_unlock(&g_menubar_lock);
+
+            [app run];
+
+            pthread_mutex_lock(&g_menubar_lock);
+            PBMenuDelegate *active = g_active_delegate;
+            g_active_delegate = nil;
+            pthread_mutex_unlock(&g_menubar_lock);
+            [active release];
         }
+
+        [del stopRunLoop];
         [bar removeStatusItem:barItem];
+        [app setDelegate:nil];
+        [del release];
     }
 }
 
