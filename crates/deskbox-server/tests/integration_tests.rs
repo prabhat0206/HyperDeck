@@ -1484,3 +1484,55 @@ async fn phase4_bridge_controls_rules_and_extras_routes() {
         .unwrap();
     assert_eq!(dock_act_gated["ok"], false);
 }
+
+#[tokio::test]
+async fn settings_html_and_macos_theme_api_info() {
+    let fx = setup_fixture().await;
+    let client = tls_client();
+
+    let info: Value = client
+        .get(format!("http://127.0.0.1:{}/api/info", fx.local_port))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(info["os"], "macos");
+        let theme = &info["macosTheme"];
+        assert!(theme.is_object(), "expected macosTheme on macOS: {info}");
+        let app = theme["appearance"].as_str().unwrap();
+        assert!(app == "dark" || app == "light", "unexpected appearance: {app}");
+        let hex = theme["accentHex"].as_str().unwrap();
+        assert!(hex.starts_with('#') && hex.len() == 7, "unexpected hex: {hex}");
+        assert!(theme["accentName"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(theme["isGraphite"].is_boolean());
+        assert!(theme["reduceTransparency"].is_boolean());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert!(info["macosTheme"].is_null());
+    }
+
+    let root = client
+        .get(format!("http://127.0.0.1:{}/", fx.local_port))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(root.status(), StatusCode::OK);
+    let html = root.text().await.unwrap();
+    assert!(html.contains("id=\"macThemeCtrl\" hidden"));
+    assert!(html.contains("const isMac = osName === 'macos';"));
+    assert!(html.contains("html.mac-ui.mac-glass"));
+    assert!(html.contains("id=\"overviewBar\""));
+    assert!(html.contains("id: 'wbInspectorPane'"));
+    assert!(html.contains("id=\"palCats\""));
+    assert!(html.contains("id=\"widgetGallery\""));
+    assert!(html.contains("id=\"navToggleBtn\""));
+    assert!(html.contains("idx-title-btn"));
+    assert!(html.contains("id=\"deckSearch\""));
+    assert!(html.contains("const STATUS_VALUES = ['weather.city']"));
+}

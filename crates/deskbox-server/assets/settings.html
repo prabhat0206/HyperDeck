@@ -20,14 +20,14 @@
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
 header {
-  position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 14px;
-  padding: 12px 24px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
+  position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 10px;
+  padding: 10px 20px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--line);
 }
 header img { width: 28px; height: 28px; }
 header h1 { font-size: 17px; margin: 0; font-weight: 650; }
 header .ver { color: var(--muted); font-size: 12px; }
-.pill { font-size: 12px; padding: 4px 10px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line); display: inline-flex; gap: 6px; align-items: center; }
+.pill { font-size: 12px; padding: 4px 10px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line); display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; flex: none; }
 .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .pill.on i { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
 .spacer { flex: 1; }
@@ -482,7 +482,7 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
 
 /* long intro text: two lines, one click opens it */
 .lead.clamp:not(.open) { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.lead.long { cursor: pointer; position: relative; padding-right: 28px; border-radius: 6px; }
+.lead.long { cursor: pointer; position: relative; width: fit-content; max-width: 78ch; padding-right: 26px; border-radius: 6px; }
 .lead.long::after { content: ""; position: absolute; right: 4px; top: 5px; width: 16px; height: 16px; background: var(--muted);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
@@ -524,15 +524,516 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
   .grid2 { grid-template-columns: 1fr; }
   .deck { --cols: 3 !important; }
 }
+
+/* ---------------------------------------------------------------- ergonomic workbench & Apple-grade Liquid Glass studio */
+.layout { max-width: 1680px; grid-template-columns: 236px minmax(0, 1fr); gap: 20px; padding: 20px 24px 32px; }
+html.mac-ui header { padding: 10px max(24px, calc((100vw - 1680px) / 2 + 24px)); }
+.idx-filter .idx-kbd {
+  position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%);
+  font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 5px;
+  padding: 0 5px; line-height: 1.5; pointer-events: none; background: var(--panel-2);
+}
+.idx-filter input { padding-inline-end: 42px; }
+
+.overview-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 0; margin-bottom: 12px;
+}
+.ov-chip {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+  padding: 3px 10px; border-radius: 999px; background: var(--panel-2);
+  border: 1px solid var(--line); color: var(--muted); text-decoration: none; white-space: nowrap;
+}
+.ov-chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.ov-chip b { font-weight: 650; }
+.ov-chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); flex: none; }
+.ov-chip.on { color: var(--text); }
+.ov-chip.on .dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+.ov-chip.warn { color: var(--text); }
+.ov-chip.warn .dot { background: var(--warn); }
+.overview-bar .btn.sm { min-height: 26px; border-radius: 999px; padding: 2px 10px; font-size: 12px; }
+
+/* Spacious Pages studio: single-row page strip above 2-column [Unified Studio | Workbench] */
+main, section, .pages-layout, #pageTabs { min-width: 0; max-width: 100%; }
+.pages-layout { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
+#pageTabs {
+  position: static; display: flex; flex-direction: row; align-items: center; gap: 8px;
+  padding: 6px 8px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow);
+}
+#pageTabs .pt-track {
+  flex: 1 1 0%; min-width: 0; display: flex; align-items: center; gap: 4px;
+  overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none; padding: 1px;
+}
+#pageTabs .pt-track::-webkit-scrollbar { display: none; }
+#pageTabs .ptab {
+  min-height: 30px; padding: 4px 9px; gap: 5px; border-radius: 999px; flex: 0 0 auto;
+  background: transparent; border: 1px solid transparent; font-size: 12.5px; color: var(--muted);
+}
+#pageTabs .ptab:hover { color: var(--text); background: var(--panel-2); }
+#pageTabs .ptab.on {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel-2));
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+#pageTabs .pt-num { width: auto; font-size: 11px; }
+#pageTabs .pt-name { max-width: 130px; }
+#pageTabs .pt-n { font-size: 11px; padding: 0 5px; opacity: .75; }
+#pageTabs .pt-actions { display: inline-flex; align-items: center; gap: 5px; flex: none; padding-inline-start: 6px; border-inline-start: 1px solid var(--line); }
+#pageTabs .pt-actions .btn.sm { min-height: 30px; padding: 3px 10px; border-radius: 999px; }
+
+#pageEditor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: stretch; }
+#pageStageCol { min-width: 0; display: flex; flex-direction: column; }
+#peRest { min-width: 0; display: flex; flex-direction: column; }
+@media (min-width: 1120px) {
+  #pageEditor { grid-template-columns: minmax(0, 1.5fr) minmax(340px, 0.9fr); gap: 18px; align-items: stretch; }
+  #peRest { position: sticky; top: calc(var(--hdr-h, 61px) + 14px); max-height: calc(100vh - var(--hdr-h, 61px) - 28px); }
+  #peRest .wb-card { display: flex; flex-direction: column; flex: 1 1 auto; max-height: 100%; overflow: hidden; margin-bottom: 0; padding: 20px; }
+  #peRest .wb-body { flex: 1 1 auto; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding-right: 2px; }
+  #inspector { flex: 1 1 auto; display: flex; flex-direction: column; }
+  #peRest .palette { max-height: none; overflow: visible; gap: 4px; }
+}
+
+/* Condensed #peHead & active toggle pills */
+#peHead .card { padding: 14px 18px; margin-bottom: 0; }
+#peHead .icon-input { width: 34px; height: 34px; padding: 2px; font-size: 17px; border-radius: 9px; text-align: center; }
+#peHead .icon-btn { width: 30px; height: 30px; }
+.btn.on { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); color: var(--text); font-weight: 600; }
+.pe-drawer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+
+/* Clickable empty canvas cells + placement indicator */
+.canvas .cell.cell-add { cursor: crosshair; transition: background-color .14s ease, box-shadow .14s ease; }
+.canvas .cell.cell-add:hover { background: color-mix(in srgb, var(--accent) 18%, rgba(255,255,255,.04)); }
+.canvas .cell.cell-target { background: color-mix(in srgb, var(--accent) 26%, rgba(255,255,255,.06)); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.wb-tabs { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.wb-tabs .seg { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+.wb-tabs .seg button { padding: 6px 12px; font-size: 13px; min-height: 32px; }
+.pal-filter-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-bottom: 10px; }
+.pal-filter-row select { max-width: 175px; font-size: 12.5px; }
+.pal { padding: 8px 10px; border-radius: 12px; gap: 12px; }
+.pal-ico { width: 34px; height: 34px; flex: none; display: grid; place-items: center; font-size: 17px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.pal-ico .ico.m { margin-right: 0; }
+.pal-hint { font-size: 11.5px; color: var(--muted); margin: 0 0 8px; }
+.target-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, var(--accent) 16%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--text); margin-bottom: 8px; }
+.target-pill button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 13px; line-height: 1; }
+.deck-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.deck-toolbar input[type=search] { min-width: 220px; flex: 0 1 280px; }
+
+/* ---------------------------------------------------------------- Apple macOS-only theme switcher + Liquid Glass UI */
+.mac-ctrl { display: inline-flex; align-items: center; gap: 8px; }
+.mac-ctrl[hidden] { display: none !important; }
+.mac-ctrl .seg { border-radius: 999px; }
+.mac-ctrl .seg button { padding: 4px 10px; font-size: 12px; min-height: 26px; }
+html.mac-ui #osPill { background: transparent; border-color: transparent; padding: 0 2px; color: var(--muted); font-size: 12px; }
+
+/* Base macOS palette (activated exclusively when osName === 'macos') */
+html.mac-ui {
+  --mac-accent: #007aff;
+  --mac-aura: #5a82d8;
+  --accent: var(--mac-accent);
+  --accent-ink: #ffffff;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --glass-blur: 32px;
+  --glass-sat: 190%;
+  --radius-card: 20px;
+  --radius-ctrl: 10px;
+}
+html.mac-ui.mac-light {
+  color-scheme: light;
+  --bg: #eef2f8;
+  --panel: rgba(255, 255, 255, 0.72);
+  --panel-2: rgba(255, 255, 255, 0.56);
+  --seg-track: rgba(15, 23, 42, 0.06);
+  --glass-hdr: rgba(246, 248, 253, 0.72);
+  --glass-rim: rgba(255, 255, 255, 0.85);
+  --glass-outer-rim: rgba(15, 23, 42, 0.09);
+  --glass-specular: rgba(255, 255, 255, 0.94);
+  --line: rgba(15, 23, 42, 0.09);
+  --text: #14161b;
+  --muted: #606978;
+  --shadow: 0 2px 6px rgba(15, 23, 42, 0.04), 0 14px 36px rgba(15, 23, 42, 0.08);
+}
+html.mac-ui.mac-dark {
+  color-scheme: dark;
+  --bg: #0f131c;
+  --panel: rgba(30, 35, 46, 0.56);
+  --panel-2: rgba(255, 255, 255, 0.055);
+  --seg-track: rgba(255, 255, 255, 0.065);
+  --glass-hdr: rgba(20, 24, 34, 0.68);
+  --glass-rim: rgba(255, 255, 255, 0.14);
+  --glass-outer-rim: rgba(255, 255, 255, 0.105);
+  --glass-specular: rgba(255, 255, 255, 0.16);
+  --line: rgba(255, 255, 255, 0.09);
+  --text: #f3f5f8;
+  --muted: #98a2b3;
+  --shadow: 0 4px 12px rgba(0, 0, 0, 0.28), 0 18px 44px rgba(0, 0, 0, 0.36);
+}
+
+/* Graphite accent refinement on macOS: luminous Apple frosted silver pills & high-contrast CTA */
+html.mac-ui.mac-graphite { --mac-aura: #5c76a8; }
+html.mac-ui.mac-graphite.mac-dark {
+  --btn-primary-bg: linear-gradient(180deg, rgba(242,245,250,0.95), rgba(214,220,230,0.92));
+  --btn-primary-ink: #0f131b;
+  --seg-on-bg: rgba(255, 255, 255, 0.18);
+  --seg-on-ink: #ffffff;
+}
+html.mac-ui.mac-graphite.mac-dark nav a.on::before { color: #ffffff; }
+html.mac-ui.mac-graphite.mac-light {
+  --btn-primary-bg: linear-gradient(180deg, #525763, #3c404a);
+  --btn-primary-ink: #ffffff;
+  --seg-on-bg: #ffffff;
+  --seg-on-ink: #14161b;
+}
+html.mac-ui.mac-graphite.mac-light nav a.on::before { color: #14161b; }
+
+/* Liquid Glass atmospheric backdrop + layered refraction */
+html.mac-ui.mac-glass.mac-dark body {
+  background:
+    radial-gradient(1100px 680px at 14% -8%, color-mix(in srgb, var(--mac-aura) 20%, transparent), transparent 60%),
+    radial-gradient(880px 580px at 88% 4%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 58%),
+    radial-gradient(900px 620px at 54% 108%, rgba(86, 122, 194, 0.14), transparent 62%),
+    linear-gradient(165deg, #131824 0%, #0d1119 52%, #090c12 100%);
+  background-attachment: fixed;
+}
+html.mac-ui.mac-glass.mac-light body {
+  background:
+    radial-gradient(1050px 640px at 12% -6%, color-mix(in srgb, var(--mac-aura) 16%, transparent), transparent 60%),
+    radial-gradient(860px 540px at 90% 8%, rgba(255, 255, 255, 0.92), transparent 58%),
+    radial-gradient(840px 580px at 54% 102%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 64%),
+    linear-gradient(165deg, #f2f5fb 0%, #e4eaf4 55%, #ebeef6 100%);
+  background-attachment: fixed;
+}
+
+html.mac-ui.mac-glass header {
+  background: var(--glass-hdr);
+  backdrop-filter: blur(36px) saturate(200%);
+  -webkit-backdrop-filter: blur(36px) saturate(200%);
+  border-bottom: 1px solid var(--glass-outer-rim);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.08), 0 8px 28px rgba(0, 0, 0, 0.12);
+}
+
+html.mac-ui.mac-glass #nav {
+  background: var(--panel);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  border: 1px solid var(--glass-outer-rim);
+  border-radius: 20px;
+  padding: 12px 10px;
+  box-shadow: var(--shadow), inset 0 1px 0 var(--glass-specular);
+  top: calc(var(--hdr-h, 61px) + 14px);
+  max-height: calc(100vh - var(--hdr-h, 61px) - 28px);
+}
+
+html.mac-ui.mac-glass .card,
+html.mac-ui.mac-glass #pageTabs,
+html.mac-ui.mac-glass #pageStageCol,
+html.mac-ui.mac-glass .modal-box {
+  background: var(--panel);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  border: 1px solid var(--glass-outer-rim);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow), inset 0 1px 0 var(--glass-specular);
+}
+
+/* Unified Studio Card: fuse #peHead and #stage into one cohesive macOS workspace */
+html.mac-ui #pageStageCol { overflow: hidden; }
+html.mac-ui #peHead .card {
+  background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none;
+  border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none;
+  padding: 14px 18px;
+}
+html.mac-ui #peHead input[type=text]:not(.icon-input) {
+  background: transparent; border-color: transparent; padding-inline: 8px; border-radius: 8px;
+}
+html.mac-ui #peHead input[type=text]:not(.icon-input):hover { background: var(--panel-2); }
+html.mac-ui #peHead input[type=text]:not(.icon-input):focus { background: var(--panel-2); border-color: var(--accent); }
+html.mac-ui #stage { padding: 16px 18px 18px; flex: 1 1 auto; display: flex; flex-direction: column; }
+html.mac-ui #stage .stage-bar { margin-bottom: 14px; justify-content: space-between; }
+html.mac-ui #stageHint:empty { display: none; }
+html.mac-ui #stage .canvas-wrap {
+  padding: 18px; border-radius: 16px;
+  background: rgba(0, 0, 0, 0.22); border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+html.mac-ui.mac-light #stage .canvas-wrap {
+  background: rgba(15, 23, 42, 0.045); border-color: rgba(15, 23, 42, 0.06);
+  box-shadow: inset 0 1px 6px rgba(15, 23, 42, 0.06);
+}
+html.mac-ui .phone {
+  border-radius: 30px; padding: 14px;
+  background: linear-gradient(160deg, #1b2029 0%, #0b0d12 45%, #12161e 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+html.mac-ui .wb {
+  border-radius: 12px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.105), rgba(255, 255, 255, 0.035));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+html.mac-ui .wb:hover:not(.sel) { border-color: rgba(255, 255, 255, 0.28); background: linear-gradient(160deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05)); }
+html.mac-ui .rz {
+  width: 12px; height: 12px; right: 5px; bottom: 5px; background: none;
+  border-right: 2px solid rgba(255, 255, 255, 0.42); border-bottom: 2px solid rgba(255, 255, 255, 0.42);
+  border-radius: 0 0 4px 0; opacity: .55;
+}
+html.mac-ui .wb:hover .rz, html.mac-ui .wb.sel .rz { opacity: 1; border-color: #fff; }
+html.mac-ui #lhmHelp { padding: 0 18px 18px; }
+
+/* Single-row page tabs + quiet source-list sidebar + recessed Apple segmented controls */
+html.mac-ui #pageTabs { border-radius: 16px; }
+html.mac-ui #pageTabs .pt-num { display: none; }
+html.mac-ui .seg {
+  background: var(--seg-track); border: 1px solid var(--glass-outer-rim); padding: 3px; gap: 2px; border-radius: 999px;
+}
+html.mac-ui .seg button {
+  background: transparent; border-radius: 999px; color: var(--muted); font-weight: 500;
+}
+html.mac-ui .seg button:hover:not(.on) { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+html.mac-ui .seg button.on {
+  background: var(--seg-on-bg, var(--btn-primary-bg, var(--accent)));
+  color: var(--seg-on-ink, var(--btn-primary-ink, var(--accent-ink)));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  font-weight: 600;
+}
+html.mac-ui .btn, html.mac-ui .icon-btn { border-radius: 999px; }
+html.mac-ui .icon-btn { border-radius: 10px; }
+html.mac-ui.mac-glass .btn:not(.primary):not(:disabled) {
+  background: var(--panel-2);
+  border-color: var(--glass-outer-rim);
+  box-shadow: inset 0 1px 0 var(--glass-specular);
+}
+html.mac-ui header:not(.is-dirty) #revert { display: none; }
+html.mac-ui .is-dirty #save::before { border-radius: 999px; }
+html.mac-ui .btn.primary {
+  background: var(--btn-primary-bg, var(--accent));
+  color: var(--btn-primary-ink, var(--accent-ink));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 3px 10px rgba(0, 0, 0, 0.22);
+}
+html.mac-ui input[type=text],
+html.mac-ui input[type=number],
+html.mac-ui input[type=time],
+html.mac-ui input[type=search],
+html.mac-ui input[type=password],
+html.mac-ui select,
+html.mac-ui textarea {
+  border-radius: var(--radius-ctrl);
+}
+html.mac-ui #langSel { border-radius: 999px !important; padding: 5px 12px !important; }
+html.mac-ui nav a { border-radius: 10px; padding: 7px 10px; font-size: 13px; }
+html.mac-ui nav a.on {
+  background: color-mix(in srgb, var(--accent) 18%, rgba(255, 255, 255, 0.08));
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+html.mac-ui.mac-light nav a.on {
+  background: color-mix(in srgb, var(--accent) 13%, rgba(255, 255, 255, 0.85));
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+html.mac-ui .idx-group a .st {
+  padding: 0; border: 0; background: transparent; font-size: 11.5px; color: var(--muted); opacity: .78;
+}
+html.mac-ui .idx-group a .st:empty { display: none; }
+html.mac-ui .pill { border-radius: 999px; }
+html.mac-ui .pal-ico {
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel-2));
+  border-color: var(--glass-outer-rim);
+  box-shadow: inset 0 1px 0 var(--glass-specular);
+}
+html.mac-ui .pal:hover {
+  background: var(--panel-2);
+  border-color: var(--glass-outer-rim);
+  box-shadow: inset 0 1px 0 var(--glass-specular);
+}
+html.mac-ui #pages > .lead { -webkit-line-clamp: 1; font-size: 12.5px; margin-bottom: 14px; }
+
+/* Solid / Reduce-Transparency fallback on macOS */
+html.mac-ui.mac-solid.mac-dark {
+  --bg: #15181e; --panel: #1f232b; --panel-2: #292e38; --glass-hdr: #191c23; --line: #313744; --shadow: 0 2px 10px rgba(0,0,0,.35);
+}
+html.mac-ui.mac-solid.mac-light {
+  --bg: #f2f4f7; --panel: #ffffff; --panel-2: #f4f6f9; --glass-hdr: #f7f8fa; --line: #d8dde6; --shadow: 0 1px 3px rgba(0,0,0,.07), 0 6px 18px rgba(0,0,0,.05);
+}
+html.mac-ui.mac-solid body { background: var(--bg); }
+html.mac-ui.mac-solid header,
+html.mac-ui.mac-solid #nav,
+html.mac-ui.mac-solid .card,
+html.mac-ui.mac-solid #pageTabs,
+html.mac-ui.mac-solid #pageStageCol,
+html.mac-ui.mac-solid .modal-box {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--panel);
+}
+html.mac-ui.mac-solid #peHead .card { background: transparent; }
+html.mac-ui.mac-solid header { background: var(--glass-hdr); }
+html.mac-ui.mac-solid #nav,
+html.mac-ui.mac-solid #pageStageCol { border: 1px solid var(--line); border-radius: 18px; }
+html.mac-ui.mac-solid #nav { padding: 12px 10px; }
+
+@media (prefers-reduced-transparency: reduce) {
+  html.mac-ui header,
+  html.mac-ui #nav,
+  html.mac-ui .card,
+  html.mac-ui #pageTabs,
+  html.mac-ui #pageStageCol,
+  html.mac-ui .modal-box {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  html.mac-ui.mac-dark { --panel: #1f222a; --panel-2: #282c36; --glass-hdr: #1a1c22; }
+  html.mac-ui.mac-light { --panel: #ffffff; --panel-2: #f3f5f8; --glass-hdr: #f7f8fa; }
+}
+@media (max-width: 800px) {
+  .layout { grid-template-columns: minmax(0, 1fr); padding: 16px; }
+  html.mac-ui.mac-glass #nav, #nav { position: static; top: auto; max-height: 45vh; overflow-y: auto; }
+}
+/* feature-wise collapsible sidebar groups & whole-sidebar collapse */
+body.nav-collapsed .layout { grid-template-columns: minmax(0, 1fr); }
+body.nav-collapsed #nav { display: none; }
+.idx-group { margin-bottom: 4px; }
+.idx-group:not(.collapsed) { margin-bottom: 10px; }
+.idx-items { margin-top: 2px; }
+.idx-rest { margin-top: 8px; padding-top: 10px; }
+.idx-title-btn {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  border: 0; background: transparent; cursor: pointer; text-align: start;
+  font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); font-weight: 700;
+  padding: 6px 10px; border-radius: 8px;
+}
+.idx-title-btn:hover { color: var(--text); background: var(--panel-2); }
+.idx-title-btn .idx-chev { width: 13px; height: 13px; transition: transform .16s var(--ease); opacity: .7; flex: none; }
+.idx-group.collapsed .idx-title-btn .idx-chev,
+.idx-rest.collapsed .idx-title-btn .idx-chev { transform: rotate(-90deg); }
+.idx-group.collapsed:not(.filtering) .idx-items,
+.idx-rest.collapsed:not(.filtering) .idx-items { display: none; }
+.idx-title-meta { display: inline-flex; align-items: center; gap: 5px; }
+.idx-title-cnt { font-size: 10px; font-weight: 600; opacity: .65; letter-spacing: 0; }
+.idx-group:not(.collapsed) .idx-title-cnt,
+.idx-rest:not(.collapsed) .idx-title-cnt,
+.idx-group.filtering .idx-title-cnt,
+.idx-rest.filtering .idx-title-cnt { display: none; }
+
+/* Apple-style Widget Gallery Modal Sheet */
+.wg-modal { position: fixed; inset: 0; z-index: 45; background: rgba(0, 0, 0, .52); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.wg-sheet {
+  width: min(1060px, 95vw); height: min(700px, 86vh);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 22px;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, .52); display: grid;
+  grid-template-columns: 228px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
+  overflow: hidden; animation: pb-pop .18s var(--ease) backwards;
+}
+html.mac-ui.mac-glass .wg-sheet {
+  background: color-mix(in srgb, var(--panel) 90%, #10141e);
+  backdrop-filter: blur(42px) saturate(200%); -webkit-backdrop-filter: blur(42px) saturate(200%);
+  border-color: var(--glass-outer-rim);
+  box-shadow: 0 32px 84px rgba(0, 0, 0, .62), inset 0 1px 0 var(--glass-specular);
+}
+html.mac-ui.mac-glass.mac-light .wg-sheet {
+  background: rgba(247, 249, 253, 0.86);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, .22), inset 0 1px 0 rgba(255, 255, 255, .95);
+}
+.wg-side {
+  grid-row: 1 / 2; grid-column: 1 / 2; padding: 14px 10px;
+  border-inline-end: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px;
+  min-height: 0; background: color-mix(in srgb, var(--panel-2) 65%, transparent);
+}
+.wg-search-wrap { position: relative; }
+.wg-search-wrap .ico { position: absolute; inset-inline-start: 10px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--muted); pointer-events: none; }
+.wg-search-wrap input { width: 100%; padding: 7px 10px 7px 30px; border-radius: 999px; font-size: 13px; }
+.wg-cats { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; overscroll-behavior: contain; }
+.wg-cat-btn {
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: start;
+  padding: 7px 9px; border-radius: 10px; border: 1px solid transparent; background: transparent;
+  cursor: pointer; font-size: 13px; color: var(--muted); font-weight: 500;
+}
+.wg-cat-btn:hover { color: var(--text); background: var(--panel-2); }
+.wg-cat-btn.on { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--accent) 18%, var(--panel-2)); box-shadow: inset 0 1px 0 var(--glass-specular); }
+.wg-cat-ico { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; flex: none; font-size: 13px; background: var(--panel-2); border: 1px solid var(--line); }
+.wg-cat-btn .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wg-cat-btn .cnt { font-size: 11px; opacity: .6; }
+.wg-main { grid-row: 1 / 2; grid-column: 2 / 3; overflow-y: auto; padding: 18px 22px 24px; min-height: 0; overscroll-behavior: contain; }
+.wg-sec-title { font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: .01em; margin: 20px 0 12px; display: flex; align-items: center; justify-content: space-between; }
+.wg-sec-title:first-child { margin-top: 0; }
+.wg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(154px, 1fr)); grid-auto-flow: dense; gap: 16px 14px; align-items: start; }
+.wg-tile {
+  display: flex; flex-direction: column; gap: 7px; text-align: start; background: transparent;
+  border: 0; padding: 0; cursor: pointer; min-width: 0; color: inherit;
+}
+.wg-tile.wide { grid-column: span 2; }
+.wg-block {
+  position: relative; width: 100%; height: 126px; border-radius: 20px; padding: 12px 13px;
+  display: flex; flex-direction: column; justify-content: space-between; overflow: hidden;
+  background: linear-gradient(158deg, #242936 0%, #161922 100%);
+  border: 1px solid rgba(255, 255, 255, .13); color: #f3f5f8;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .16);
+  transition: transform .15s var(--ease), border-color .15s ease, box-shadow .15s ease;
+}
+.wg-tile.wide .wg-art-pills { grid-template-columns: repeat(4, 1fr); }
+.wg-tile:hover .wg-block { transform: translateY(-2px) scale(1.015); border-color: rgba(255, 255, 255, .36); box-shadow: 0 14px 30px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .28); }
+.wg-tile:active .wg-block { transform: scale(.985); }
+.wg-block.art-sky { background: linear-gradient(158deg, #255492 0%, #15315a 100%); }
+.wg-block.art-media { background: linear-gradient(158deg, #4b2338 0%, #24131e 100%); }
+.wg-block.art-emerald { background: linear-gradient(158deg, #17463e 0%, #0d2624 100%); }
+.wg-block.art-indigo { background: linear-gradient(158deg, #2b2c58 0%, #171832 100%); }
+.wg-block.art-amber { background: linear-gradient(158deg, #4a3518 0%, #241a0d 100%); }
+.wg-size { position: absolute; right: 10px; top: 9px; font-size: 10px; font-weight: 650; padding: 1px 6px; border-radius: 999px; background: rgba(255,255,255,.11); color: rgba(255,255,255,.78); }
+.wg-art-head { display: flex; align-items: center; gap: 7px; font-size: 11px; color: rgba(255,255,255,.75); font-weight: 600; }
+.wg-art-body { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 0; }
+.wg-art-big { font-size: 28px; font-weight: 700; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.wg-art-bars { display: flex; align-items: flex-end; gap: 4px; height: 34px; width: 100%; }
+.wg-art-bars span { flex: 1; border-radius: 4px; background: rgba(255,255,255,.28); }
+.wg-art-bars span.hi { background: rgba(255,255,255,.82); }
+.wg-art-pills { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; width: 100%; }
+.wg-art-pills span { height: 22px; border-radius: 7px; background: rgba(255,255,255,.14); display: grid; place-items: center; font-size: 11px; }
+.wg-art-lines { display: flex; flex-direction: column; gap: 5px; width: 100%; }
+.wg-art-lines span { height: 6px; border-radius: 99px; background: rgba(255,255,255,.22); }
+.wg-art-ring { width: 42px; height: 42px; border-radius: 50%; border: 4px solid rgba(255,255,255,.16); border-top-color: #fff; border-right-color: rgba(255,255,255,.75); flex: none; display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+.wg-art-well { width: 38px; height: 38px; border-radius: 11px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.16); display: grid; place-items: center; font-size: 20px; flex: none; }
+.wg-art-well .ico.m { margin-right: 0; }
+.wg-meta { padding: 0 3px; }
+.wg-meta b { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wg-meta small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; color: var(--muted); line-height: 1.3; margin-top: 1px; }
+.wg-foot {
+  grid-row: 2 / 3; grid-column: 1 / 3; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 18px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 88%, transparent);
+}
+@media (max-width: 720px) {
+  .wg-sheet { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; height: 90vh; }
+  .wg-side { grid-row: 1; grid-column: 1; border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  .wg-cats { flex-direction: row; overflow-x: auto; padding-bottom: 2px; }
+  .wg-cat-btn { width: auto; flex: none; }
+  .wg-main { grid-row: 2; grid-column: 1; }
+  .wg-foot { grid-row: 3; grid-column: 1; }
+  .wg-tile.wide { grid-column: span 1; }
+}
+.insp-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 10px; padding: 32px 20px; }
+.insp-empty-ico { width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); font-size: 20px; }
+
+html.mac-ui .wg-block { box-shadow: 0 10px 26px rgba(0, 0, 0, .30), inset 0 1px 0 rgba(255, 255, 255, .18); }
+html.mac-ui.mac-light .wg-block { box-shadow: 0 10px 24px rgba(15, 23, 42, .16), inset 0 1px 0 rgba(255, 255, 255, .20); }
+html.mac-ui .idx-title-btn { padding: 6px 10px; }
 </style>
 </head>
 <body>
 <header id="hdr">
+  <button type="button" class="icon-btn" id="navToggleBtn" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="true"></button>
   <img src="/favicon.ico" alt="" width="28" height="28">
   <h1>DeskBox</h1><span class="ver" id="ver"></span><span class="pill" id="osPill" hidden></span>
   <span class="pill" id="phone"><i></i><span data-i18n="s.phoneStatus">Phone…</span></span>
   <button class="btn sm upd-top" id="updTop" hidden></button>
   <div class="spacer"></div>
+  <div class="mac-ctrl" id="macThemeCtrl" hidden>
+    <div class="seg" id="macAppSeg" role="group" aria-label="Appearance">
+      <button type="button" data-app="auto" class="on" title="Follow macOS System Appearance">Auto</button>
+      <button type="button" data-app="light">Light</button>
+      <button type="button" data-app="dark">Dark</button>
+    </div>
+    <div class="seg" id="macMatSeg" role="group" aria-label="Surface material">
+      <button type="button" data-mat="auto" class="on" title="Liquid Glass (respects macOS Reduce Transparency)">Glass</button>
+      <button type="button" data-mat="solid">Solid</button>
+    </div>
+  </div>
   <select id="langSel" data-i18n-title="lang.label" title="Language" aria-label="Language" style="padding:5px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel-2);color:var(--text);font-size:12.5px;max-width:160px"></select>
   <span class="dirty" role="status" data-i18n-title="s.unsavedChanges" title="Unsaved changes"><i class="dirty-dot"></i><span data-i18n="s.unsavedChanges">Unsaved changes</span></span>
   <button class="btn primary" id="restartBtn" hidden title="Wi-Fi settings change after a restart" data-i18n="s.restartApply" data-i18n-title="s.restartApplyTitle">Restart to apply</button>
@@ -546,12 +1047,19 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
     <div class="idx-filter">
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input type="search" id="idxFilter" data-i18n-placeholder="s.idx.filter" data-i18n-title="s.idx.filter" placeholder="Filter settings" title="Filter settings">
+      <span class="idx-kbd" id="idxKbd" aria-hidden="true">/</span>
     </div>
     <div id="idxList"></div>
     <p id="idxEmpty" hidden><span data-i18n="s.idx.empty">No setting matches</span><button class="btn sm" id="idxClear" data-i18n="s.idx.clear">Clear</button></p>
   </nav>
 
   <main>
+    <div class="overview-bar" id="overviewBar">
+      <a class="ov-chip" id="ovSessions" href="#s/ai/warp"><span class="dot"></span><span id="ovSessionsText">AI sessions: 0</span></a>
+      <a class="ov-chip" id="ovRules" href="#rules"><span class="dot"></span><span id="ovRulesText">Rules: active</span></a>
+      <button type="button" class="btn sm" id="ovRulesToggle" title="Pause or resume automation rules">Pause rules 1h</button>
+      <span class="ov-chip" id="ovMedia" hidden><span id="ovMediaText"></span></span>
+    </div>
     <p id="crumb" hidden></p>
     <section id="pages" class="on">
       <h2 data-i18n="s.nav.pages">Pages</h2>
@@ -561,36 +1069,39 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
       <div class="pages-layout">
         <div id="pageTabs"></div>
         <div id="pageEditor">
-          <div id="peHead"></div>
-          <div id="stage">
-            <div class="stage-bar">
-              <div class="seg" id="stageSeg"><button data-v="layout" class="on" data-i18n="s.pages.layout">Layout</button><button data-v="live" data-i18n="s.pages.livePreview">Live preview</button></div>
-              <div class="seg" id="screenSeg" role="group" aria-label="Screen">
-                <button type="button" data-screen="phone" class="on" data-i18n="s.pages.screen.phone">Phone</button>
-                <button type="button" data-screen="tablet" data-i18n="s.pages.screen.tablet">Tablet</button>
-                <button type="button" data-screen="wide" data-i18n="s.pages.screen.wide">Wide tablet</button>
-                <button type="button" data-screen="upright" data-i18n="s.pages.screen.upright">Upright</button>
+          <div id="pageStageCol">
+            <div id="peHead"></div>
+            <div id="stage">
+              <div class="stage-bar">
+                <div class="seg" id="stageSeg"><button data-v="layout" class="on" data-i18n="s.pages.layout">Layout</button><button data-v="live" data-i18n="s.pages.livePreview">Live preview</button></div>
+                <div class="seg" id="screenSeg" role="group" aria-label="Screen">
+                  <button type="button" data-screen="phone" class="on" data-i18n="s.pages.screen.phone">Phone</button>
+                  <button type="button" data-screen="tablet" data-i18n="s.pages.screen.tablet">Tablet</button>
+                  <button type="button" data-screen="wide" data-i18n="s.pages.screen.wide">Wide tablet</button>
+                  <button type="button" data-screen="upright" data-i18n="s.pages.screen.upright">Upright</button>
+                </div>
+                <button type="button" class="btn sm primary" id="addWidgetBtn" data-i18n="s.js.addWidget">Add a widget</button>
+                <button type="button" class="btn sm" id="uprightReset" hidden data-i18n="s.pages.uprightReset">Back to automatic</button>
+                <span class="hint" id="screenHint" data-i18n="s.pages.screenHint">A phone page is 12 × 6. A tablet keeps the 12 columns and adds rows, so the page holds more widgets. Widgets below the top 6 rows stay on the tablet; a phone shows the top 6.</span>
+                <select class="preview-device" hidden></select>
+                <span class="hint" id="stageHint"></span>
               </div>
-              <button type="button" class="btn sm" id="uprightReset" hidden data-i18n="s.pages.uprightReset">Back to automatic</button>
-              <span class="hint" id="screenHint" data-i18n="s.pages.screenHint">A phone page is 12 × 6. A tablet keeps the 12 columns and adds rows, so the page holds more widgets. Widgets below the top 6 rows stay on the tablet; a phone shows the top 6.</span>
-              <select class="preview-device" hidden></select>
-              <span class="hint" id="stageHint"></span>
+              <div class="canvas-wrap"><div class="phone"><div class="canvas" id="canvas"></div><div class="preview" id="previewBox" hidden></div></div></div>
+              <div class="upright-off" id="uprightOff" hidden></div>
             </div>
-            <div class="canvas-wrap"><div class="phone"><div class="canvas" id="canvas"></div><div class="preview" id="previewBox" hidden></div></div></div>
-            <div class="upright-off" id="uprightOff" hidden></div>
-          </div>
-          <div id="lhmHelp" hidden>
-            <p class="hint">
-              <a href="https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases" target="_blank" rel="noopener">LibreHardwareMonitor</a>
-              <strong id="lhmStatus" role="status"></strong>
-              <span id="lhmSetup"></span>
-            </p>
-            <div class="field" style="max-width:160px">
-              <label for="lhmPort" data-i18n="s.lhm.port">Port</label>
-              <input id="lhmPort" type="number" min="1" max="65535" required data-bind="libreHardwareMonitorPort">
+            <div id="lhmHelp" hidden>
+              <p class="hint">
+                <a href="https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases" target="_blank" rel="noopener">LibreHardwareMonitor</a>
+                <strong id="lhmStatus" role="status"></strong>
+                <span id="lhmSetup"></span>
+              </p>
+              <div class="field" style="max-width:160px">
+                <label for="lhmPort" data-i18n="s.lhm.port">Port</label>
+                <input id="lhmPort" type="number" min="1" max="65535" required data-bind="libreHardwareMonitorPort">
+              </div>
+              <div class="row" style="margin:12px 0 4px"><label class="switch"><input type="checkbox" data-bind="nvidiaSmi" aria-labelledby="nvidiaSmiLabel"><span></span></label> <span id="nvidiaSmiLabel" data-i18n="s.gpu.nvidiaSmi">Read NVIDIA cards with nvidia-smi</span></div>
+              <p class="hint" data-i18n="s.gpu.nvidiaSmiHint">Turn this off if your screens go black for a moment while DeskBox runs. nvidia-smi is then never started, and LibreHardwareMonitor (or Windows) supplies the GPU readings.</p>
             </div>
-            <div class="row" style="margin:12px 0 4px"><label class="switch"><input type="checkbox" data-bind="nvidiaSmi" aria-labelledby="nvidiaSmiLabel"><span></span></label> <span id="nvidiaSmiLabel" data-i18n="s.gpu.nvidiaSmi">Read NVIDIA cards with nvidia-smi</span></div>
-            <p class="hint" data-i18n="s.gpu.nvidiaSmiHint">Turn this off if your screens go black for a moment while DeskBox runs. nvidia-smi is then never started, and LibreHardwareMonitor (or Windows) supplies the GPU readings.</p>
           </div>
           <div id="peRest"></div>
         </div>
@@ -600,6 +1111,10 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
     <section id="shortcuts">
       <h2 data-i18n="s.nav.shortcuts">Shortcuts</h2>
       <p class="lead" data-i18n="s.shortcuts.lead">The keys shown by Shortcut grid and Big button widgets. Click a key to edit it, drag to reorder. The phone only sends the key's id; commands never leave this computer.</p>
+      <div class="deck-toolbar">
+        <input type="search" id="deckSearch" placeholder="Filter shortcuts…">
+        <span class="hint" id="deckCount"></span>
+      </div>
       <div class="deck" id="deck"></div>
       <div class="card editor" id="editor"></div>
     </section>
@@ -1193,6 +1708,27 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
 
 <div class="toast" id="toast"></div>
 <div class="modal" id="modal" hidden><div class="modal-box"><div id="modalBody"></div><div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="modalClose" data-i18n="s.cancel">Cancel</button></div></div></div>
+<div class="wg-modal" id="widgetGallery" hidden>
+  <div class="wg-sheet" role="dialog" aria-modal="true" aria-label="Widget Gallery">
+    <aside class="wg-side">
+      <div class="wg-search-wrap">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="palSearch" placeholder="Search widgets…">
+      </div>
+      <div class="wg-cats" id="palCats"></div>
+    </aside>
+    <div class="wg-main">
+      <div id="palette"></div>
+    </div>
+    <footer class="wg-foot">
+      <div class="row" style="gap:8px;min-width:0">
+        <span class="hint" id="wgFootHint">Click a widget block to place it on this page</span>
+        <div id="targetCellPill" class="target-pill" style="margin-bottom:0" hidden></div>
+      </div>
+      <button type="button" class="btn primary sm" id="wgDoneBtn">Done</button>
+    </footer>
+  </div>
+</div>
 
 <script src="../panel/locale-existing.js"></script>
 <script src="../panel/locale-tr.js"></script>
@@ -1373,6 +1909,8 @@ const ICONS = {
   'trash-2': '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><path d="M10 11L10 17"/><path d="M14 11L14 17"/>',
   'umbrella': '<path d="M22 12a10.06 10.06 1 0 0-20 0Z"/><path d="M12 12v8a2 2 0 0 0 4 0"/><path d="M12 2v1"/>',
   'volume-1': '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/>',
+  'panel-left': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  'layout-grid': '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
 };
 // icon('download') → an inline <svg> in currentColor, sized in em so it follows text and theme.
 const icon = (name, cls = '') => {
@@ -1453,6 +1991,13 @@ let saved = '';        // last saved JSON (dirty check)
 let cfgVersion = null; // version of the settings file this page loaded; a save over a newer one is refused
 let spotifyOpen = false; // the Spotify connection section stays open across the re-render a save does
 let selKey = 0;
+let peOptionsOpen = false;
+let workbenchMode = 'inspector';
+let palCat = '';
+let targetCell = null;
+let galleryStackAdd = null;
+let deckQuery = '';
+let lastInfoData = null;
 
 // ---------------------------------------------------------------- helpers
 function toast(msg, err = false) {
@@ -1803,20 +2348,42 @@ function fitPages(pages) {
   return list;
 }
 
+async function sendPageToPhone(p) {
+  let info = null;
+  try { info = await (await fetch('/api/info')).json(); } catch (_) { }
+  if (!info?.connected) { toast(t('s.noPhoneConnected'), true); return; }
+  if (info.via === 'USB') await fetch('/api/phone/open', { method: 'POST' });
+  let onPhone = null;
+  try { onPhone = (JSON.parse(saved || '{}').pages || []).find((s) => s.id === p?.id && s.enabled !== false); } catch (_) { }
+  if (p?.id && p.enabled !== false && !onPhone) {
+    toast(tcv('Save first: {title} is not on the phone yet', { title: p.title || tc('this page') }), true);
+    return;
+  }
+  if (p?.id && p.enabled !== false) {
+    await fetch('/api/goto/' + encodeURIComponent(p.id) + '?countdown=0', { method: 'POST' });
+    toast(tcv('Showing {title} on the phone', { title: p.title || tc('this page') }));
+  } else toast(t('s.js.openingPanel'));
+}
+
 function renderPages() {
   if (selPage >= cfg.pages.length) selPage = Math.max(0, cfg.pages.length - 1);
+  targetCell = null;
   const list = $('pageTabs');
-  list.replaceChildren(...cfg.pages.map((p, i) => {
-    const row = h('div', { class: 'ptab' + (i === selPage ? ' on' : '') + (p.enabled === false ? ' off' : ''), draggable: 'true', 'data-i': i,
-      onclick: () => { selPage = i; selWidget = -1; renderPages(); } },
-      h('span', { class: 'pt-num' }, String(i + 1)), h('span', { class: 'pt-ico' }, rich(p.icon || '◻')), h('span', { class: 'pt-name' }, p.title || '(untitled)'),
-      h('span', { class: 'pt-n' }, String((p.widgets || []).length)));
-    dragSort(row, cfg.pages, (from, to) => { selPage = to; renderPages(); changed(); });
-    return row;
-  }), h('button', { class: 'btn', style: { width: '100%', marginTop: '8px' }, onclick: () => openTemplates(null) }, t('s.js.newPage')),
-    h('div', { class: 'row', style: { gap: '6px', marginTop: '8px' } },
-      h('button', { class: 'btn sm', style: { flex: '1' }, title: t('s.js.saveAllPages'), onclick: () => exportPages(cfg.pages, 'deskbox-pages') }, icon('download', 'm'), t('s.js.export')),
-      h('button', { class: 'btn sm', style: { flex: '1' }, title: t('s.js.loadPages'), onclick: importPages }, icon('upload', 'm'), t('s.js.import'))));
+  const track = h('div', { class: 'pt-track' },
+    ...cfg.pages.map((p, i) => {
+      const row = h('div', { class: 'ptab' + (i === selPage ? ' on' : '') + (p.enabled === false ? ' off' : ''), draggable: 'true', 'data-i': i,
+        onclick: () => { selPage = i; selWidget = -1; workbenchMode = 'palette'; renderPages(); } },
+        h('span', { class: 'pt-num' }, String(i + 1)), h('span', { class: 'pt-ico' }, rich(p.icon || '◻')), h('span', { class: 'pt-name' }, p.title || '(untitled)'),
+        h('span', { class: 'pt-n' }, String((p.widgets || []).length)));
+      dragSort(row, cfg.pages, (from, to) => { selPage = to; renderPages(); changed(); });
+      return row;
+    }));
+  list.replaceChildren(
+    track,
+    h('div', { class: 'pt-actions' },
+      h('button', { type: 'button', class: 'btn sm', title: t('s.js.newPage'), onclick: () => openTemplates(null) }, icon('plus', 'm'), tc('New')),
+      h('button', { type: 'button', class: 'icon-btn', title: t('s.js.saveAllPages'), 'aria-label': t('s.js.export'), onclick: () => exportPages(cfg.pages, 'deskbox-pages') }, icon('download')),
+      h('button', { type: 'button', class: 'icon-btn', title: t('s.js.loadPages'), 'aria-label': t('s.js.import'), onclick: importPages }, icon('upload'))));
   renderPageEditor();
 }
 
@@ -1829,62 +2396,120 @@ function fillHomeSelect() {
   sel.value = cfg.display.homePage || '';
 }
 
+function syncWorkbenchTabs() {
+  const rest = $('peRest');
+  if (!rest) return;
+  const inspPane = $('wbInspectorPane');
+  if (inspPane) inspPane.hidden = false;
+}
+
+function renderTargetCellPill() {
+  const pill = $('targetCellPill');
+  const hint = $('wgFootHint');
+  if (!pill) return;
+  pill.hidden = !targetCell;
+  if (hint) {
+    hint.textContent = galleryStackAdd
+      ? tc('Click a widget block to add it to this Smart Stack')
+      : targetCell
+        ? ''
+        : tc('Click a widget block to place it on this page');
+  }
+  if (!targetCell) { pill.replaceChildren(); return; }
+  pill.replaceChildren(
+    h('span', {}, tc('Next widget at') + ` ${targetCell.x + 1}, ${targetCell.y + 1}`),
+    h('button', { type: 'button', title: t('panel.close'), 'aria-label': t('panel.close'),
+      onclick: () => { targetCell = null; renderTargetCellPill(); renderCanvas(); } }, '×'));
+}
+
+function openWidgetGallery({ stackAdd = null, keepTarget = false } = {}) {
+  galleryStackAdd = typeof stackAdd === 'function' ? stackAdd : null;
+  if (!keepTarget) targetCell = null;
+  renderTargetCellPill();
+  renderPalette();
+  const modal = $('widgetGallery');
+  if (modal) {
+    modal.hidden = false;
+    setTimeout(() => $('palSearch')?.focus(), 20);
+  }
+}
+
+function closeWidgetGallery() {
+  const modal = $('widgetGallery');
+  if (modal) modal.hidden = true;
+  galleryStackAdd = null;
+}
+
 function renderPageEditor() {
   fillHomeSelect();
   const p = curPage();
   $('stage').hidden = !p;
   if (!p) { $('peHead').replaceChildren(h('p', { class: 'lead' }, t('s.js.noPages'))); $('peRest').replaceChildren(); return; }
   p.widgets ??= [];
+  if (selWidget >= p.widgets.length) selWidget = -1;
   const move = (d) => { const j = selPage + d; [cfg.pages[selPage], cfg.pages[j]] = [cfg.pages[j], cfg.pages[selPage]]; selPage = j; renderPages(); changed(); };
   const pb = p.photoBg;
   const pbEnabled = !!(pb && pb.enabled);
   const pbDim = pb?.dim ?? 45;
   const pbOutput = h('output', { style: { fontVariantNumeric: 'tabular-nums' } }, pbDim + '%');
   const pbRange = h('input', { type: 'range', min: 0, max: 90, step: 5, value: pbDim, 'aria-label': t('s.js.photoBgDim'), style: { flex: '1', minWidth: '120px' }, oninput: (e) => { p.photoBg.dim = Number(e.target.value); pbOutput.textContent = e.target.value + '%'; changed(); } });
+  const drawer = h('div', { class: 'pe-drawer', hidden: !peOptionsOpen },
+    h('div', { class: 'row', style: { gap: '6px' } },
+      h('button', { class: 'btn sm', onclick: () => openTemplates(selPage) }, t('s.js.replaceTpl')),
+      h('button', { class: 'btn sm', onclick: () => { const c = JSON.parse(JSON.stringify(p)); c.id = ''; c.title += t('s.js.dupPageSuffix'); cfg.pages.splice(selPage + 1, 0, c); selPage++; renderPages(); changed(); } }, t('s.js.dupPage')),
+      h('button', { class: 'btn sm', title: t('s.js.exportPageHint'), onclick: () => exportPages([p], 'deskbox-page-' + (p.id || 'page')) }, t('s.js.exportPage')),
+      h('button', { class: 'btn sm', onclick: () => { p.widgets = []; dropUpright(p); selWidget = -1; renderPageEditor(); changed(); } }, t('s.js.clear')),
+      h('span', { class: 'spacer' }),
+      h('label', { class: 'hint', title: t('s.js.backHomeAfterHint') }, t('s.js.backHomeAfter'), ' ',
+        h('select', { onchange: (e) => { p.idleSec = e.target.value === '' ? null : +e.target.value; changed(); } },
+          ...[['', `${tc('default')} (${fmtIdle(cfg.display.idleReturnSec ?? 90)})`], ['0', tc('never')], ['30', tcv('{n} s', { n: 30 })], ['60', tcv('{n} min', { n: 1 })], ['120', tcv('{n} min', { n: 2 })], ['300', tcv('{n} min', { n: 5 })], ['900', tcv('{n} min', { n: 15 })], ['3600', tc('1 hour')]]
+            .map(([v, l]) => h('option', { value: v, selected: String(p.idleSec ?? '') === v }, l)))),
+      h('button', { class: 'btn sm danger', disabled: cfg.pages.length === 1, onclick: () => {
+        if (!confirm(t('s.js.deletePageConfirm', { title: p.title }))) return;
+        cfg.pages.splice(selPage, 1); selWidget = -1; renderPages(); changed();
+      } }, t('s.js.deletePage'))),
+    h('div', { class: 'row', style: { gap: '10px', alignItems: 'center' } },
+      h('label', { class: 'check', title: t('s.js.photoBgHint') }, h('label', { class: 'switch' },
+        h('input', { type: 'checkbox', checked: pbEnabled, 'aria-label': t('s.js.photoBg'), onchange: (e) => {
+          p.photoBg = { enabled: e.target.checked, dim: pb?.dim ?? 45 };
+          changed(); renderPageEditor();
+        } }), h('span')), t('s.js.photoBg')),
+      ...(pbEnabled ? [h('span', { class: 'spacer' }), h('label', {}, t('s.js.photoBgDim')), pbRange, pbOutput] : [])),
+    appearanceEditor(p, () => [cfg.display?.appearance], t('s.js.pageAppearance')));
+
+  const optToggle = h('button', { type: 'button', class: 'btn sm' + (peOptionsOpen ? ' on' : ''), 'aria-expanded': String(peOptionsOpen),
+    onclick: () => { peOptionsOpen = !peOptionsOpen; drawer.hidden = !peOptionsOpen; optToggle.classList.toggle('on', peOptionsOpen); optToggle.setAttribute('aria-expanded', String(peOptionsOpen)); } },
+    icon('settings', 'm'), tc('Page options'));
+
   $('peHead').replaceChildren(
     h('div', { class: 'card' },
-      h('div', { class: 'row', style: { gap: '10px' } },
+      h('div', { class: 'row', style: { gap: '7px' } },
         h('input', { type: 'text', class: 'icon-input', value: p.icon || '', maxlength: 8, title: 'Icon', 'aria-label': 'Icon', oninput: (e) => { p.icon = e.target.value; changed(); renderTabsOnly(); } }),
-        h('input', { type: 'text', value: p.title || '', placeholder: t('s.js.pageName'), 'aria-label': t('s.js.pageName'), style: { flex: '1', fontSize: '16px', fontWeight: '600' }, oninput: (e) => { p.title = e.target.value; changed(); renderTabsOnly(); } }),
-        h('label', { class: 'check', title: t('s.js.showOnPhone') }, h('label', { class: 'switch' },
+        h('input', { type: 'text', value: p.title || '', placeholder: t('s.js.pageName'), 'aria-label': t('s.js.pageName'), style: { flex: '1 1 90px', fontSize: '15px', fontWeight: '600' }, oninput: (e) => { p.title = e.target.value; changed(); renderTabsOnly(); } }),
+        h('label', { class: 'check', style: { marginInlineEnd: '2px' }, title: t('s.js.showOnPhone') }, h('label', { class: 'switch' },
           h('input', { type: 'checkbox', checked: p.enabled !== false, onchange: (e) => {
             if (!e.target.checked && cfg.pages.filter((x) => x.enabled !== false).length === 1) { e.target.checked = true; toast(t('s.js.keepOnePage'), true); return; }
             p.enabled = e.target.checked; changed(); renderTabsOnly();
           } }), h('span')), t('s.js.shown')),
-        h('button', { class: 'icon-btn', title: t('s.js.moveEarlier'), disabled: selPage === 0, onclick: () => move(-1) }, icon('chevron-up')),
-        h('button', { class: 'icon-btn', title: t('s.js.moveLater'), disabled: selPage === cfg.pages.length - 1, onclick: () => move(1) }, icon('chevron-down'))),
-      h('div', { class: 'row', style: { gap: '6px', marginTop: '10px' } },
-        h('button', { class: 'btn sm', onclick: () => openTemplates(selPage) }, t('s.js.replaceTpl')),
-        h('button', { class: 'btn sm', onclick: () => { const c = JSON.parse(JSON.stringify(p)); c.id = ''; c.title += t('s.js.dupPageSuffix'); cfg.pages.splice(selPage + 1, 0, c); selPage++; renderPages(); changed(); } }, t('s.js.dupPage')),
-        h('button', { class: 'btn sm', title: t('s.js.exportPageHint'), onclick: () => exportPages([p], 'deskbox-page-' + (p.id || 'page')) }, t('s.js.exportPage')),
-        h('button', { class: 'btn sm', onclick: () => { p.widgets = []; dropUpright(p); selWidget = -1; renderPageEditor(); changed(); } }, t('s.js.clear')),
-        h('span', { class: 'spacer' }),
-        h('button', { class: 'btn sm' + (isHome(p) ? ' on' : ''), title: t('s.js.homePageHint'),
+        h('button', { type: 'button', class: 'btn sm' + (isHome(p) ? ' on' : ''), title: t('s.js.homePageHint'),
           onclick: () => { if (!p.id) { toast(t('s.js.saveFirstForId'), true); return; } cfg.display.homePage = p.id; renderPageEditor(); changed(); } },
           icon('home', 'm'), isHome(p) ? t('s.js.homePage') : t('s.js.makeHome')),
-        h('label', { class: 'hint', title: t('s.js.backHomeAfterHint') }, t('s.js.backHomeAfter'),
-          h('select', { onchange: (e) => { p.idleSec = e.target.value === '' ? null : +e.target.value; changed(); } },
-            ...[['', `${tc('default')} (${fmtIdle(cfg.display.idleReturnSec ?? 90)})`], ['0', tc('never')], ['30', tcv('{n} s', { n: 30 })], ['60', tcv('{n} min', { n: 1 })], ['120', tcv('{n} min', { n: 2 })], ['300', tcv('{n} min', { n: 5 })], ['900', tcv('{n} min', { n: 15 })], ['3600', tc('1 hour')]]
-              .map(([v, l]) => h('option', { value: v, selected: String(p.idleSec ?? '') === v }, l)))),
-        h('button', { class: 'btn sm danger', disabled: cfg.pages.length === 1, onclick: () => {
-          if (!confirm(t('s.js.deletePageConfirm', { title: p.title }))) return;
-          cfg.pages.splice(selPage, 1); selWidget = -1; renderPages(); changed();
-        } }, t('s.js.deletePage'))),
-      h('div', { class: 'row', style: { gap: '10px', alignItems: 'center', marginTop: '10px' } },
-        h('label', { class: 'check', title: t('s.js.photoBgHint') }, h('label', { class: 'switch' },
-          h('input', { type: 'checkbox', checked: pbEnabled, 'aria-label': t('s.js.photoBg'), onchange: (e) => {
-            p.photoBg = { enabled: e.target.checked, dim: pb?.dim ?? 45 };
-            changed(); renderPageEditor();
-          } }), h('span')), t('s.js.photoBg')),
-        ...(pbEnabled ? [h('span', { class: 'spacer' }), h('label', {}, t('s.js.photoBgDim')), pbRange, pbOutput] : []))));
-  $('peHead').append(appearanceEditor(p, () => [cfg.display?.appearance], t('s.js.pageAppearance')));
+        optToggle,
+        h('button', { class: 'icon-btn', title: t('s.js.moveEarlier'), disabled: selPage === 0, onclick: () => move(-1) }, icon('chevron-up')),
+        h('button', { class: 'icon-btn', title: t('s.js.moveLater'), disabled: selPage === cfg.pages.length - 1, onclick: () => move(1) }, icon('chevron-down'))),
+      drawer));
+  const awBtn = $('addWidgetBtn');
+  if (awBtn) {
+    awBtn.replaceChildren(icon('plus', 'm'), t('s.js.addWidget'));
+    awBtn.onclick = () => openWidgetGallery();
+  }
+
   $('peRest').replaceChildren(
-    h('p', { class: 'hint layout-hint', style: { margin: '6px 0 14px' } }, t('s.js.layoutHint')),
-    h('div', { class: 'ed-cols' },
-      h('div', { class: 'card', id: 'inspector' }),
-      h('div', { class: 'card' }, h('div', { class: 'row', style: { justifyContent: 'space-between', marginBottom: '8px' } }, h('h3', { style: { margin: 0 } }, t('s.js.addWidget')),
-        h('input', { type: 'search', id: 'palSearch', placeholder: t('s.js.searchWidgets', { n: catalog.widgets.length }), value: palQuery, style: { width: '210px' },
-          oninput: (e) => { palQuery = e.target.value; renderPalette(); } })), h('div', { class: 'palette', id: 'palette' }))))
+    h('div', { class: 'card wb-card' },
+      h('div', { class: 'wb-body' },
+        h('div', { id: 'wbInspectorPane' }, h('div', { id: 'inspector' })))));
+
+  renderTargetCellPill();
   renderCanvas();
   renderPalette();
   renderInspector();
@@ -2028,7 +2653,38 @@ function renderCanvas(plan = null) {
   canvas.dataset.rows = String(rows);
   canvas.dataset.upright = auto ? uprightKey() : '';
   canvas.replaceChildren();
-  for (let i = 0; i < cols * rows; i++) canvas.appendChild(h('div', { class: 'cell' }));
+  for (let i = 0; i < cols * rows; i++) {
+    const cx = i % cols, cy = Math.floor(i / cols);
+    const isTarget = targetCell && targetCell.x === cx && targetCell.y === cy;
+    const cell = h('div', {
+      class: 'cell cell-add' + (isTarget ? ' cell-target' : ''),
+      'data-x': String(cx), 'data-y': String(cy),
+      title: tc('Click to add a widget here'),
+      onclick: () => {
+        targetCell = { x: cx, y: cy };
+        renderCanvas();
+        openWidgetGallery({ keepTarget: true });
+      },
+      ondragover: (e) => {
+        if (e.dataTransfer.types.includes('application/phonebox-widget-type') || e.dataTransfer.types.includes('text/plain')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          cell.classList.add('cell-target');
+        }
+      },
+      ondragleave: () => { if (!isTarget) cell.classList.remove('cell-target'); },
+      ondrop: (e) => {
+        const type = e.dataTransfer.getData('application/phonebox-widget-type') || e.dataTransfer.getData('text/plain');
+        if (!type || type.startsWith('stack:')) return;
+        const d = catalog.widgets.find((cw) => cw.type === type);
+        if (!d) return;
+        e.preventDefault();
+        targetCell = { x: cx, y: cy };
+        addWidget(d);
+      }
+    });
+    canvas.appendChild(cell);
+  }
   let hidden = 0;
   const left = [];
   canvas.classList.toggle('auto', upright && !own);
@@ -2100,7 +2756,15 @@ function renderCanvas(plan = null) {
 function startDrag(e, w, i, mode) {
   e.preventDefault();
   const canvas = $('canvas'), p = curPage(), d = widgetDef(w.type);
-  if (selWidget !== i) { selWidget = i; renderInspector(); }
+  if (selWidget !== i) {
+    selWidget = i;
+    if (workbenchMode !== 'split') workbenchMode = 'inspector';
+    syncWorkbenchTabs();
+    renderInspector();
+  } else if (workbenchMode === 'palette') {
+    workbenchMode = 'inspector';
+    syncWorkbenchTabs();
+  }
   canvas.querySelectorAll('.wb').forEach((b) => b.classList.toggle('sel', b.dataset.i === String(i)));
   // Upright on the automatic layout a click only selects. Once the pointer really moves, the canvas shows the places
   // the page's own layout would start from (uprightPlan); they become the page's own only when the widget has
@@ -2160,33 +2824,149 @@ function startDrag(e, w, i, mode) {
   window.addEventListener('pointerup', onUp);
 }
 
+const SUGGESTED_TYPES = ['clock', 'weather', 'nowplaying', 'stat', 'work', 'agenda', 'shortcuts', 'stocks', 'photo'];
+
+function widgetBlockArt(d) {
+  const tp = d.type;
+  let artCls = '';
+  let body = null;
+  if (tp === 'weather' || tp === 'forecast' || tp === 'sunmoon') {
+    artCls = 'art-sky';
+    body = h('div', { class: 'wg-art-body', style: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'center', gap: '4px' } },
+      h('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } }, h('span', { class: 'wg-art-big' }, '21°'), h('span', { style: { fontSize: '20px' } }, rich(d.icon))),
+      h('div', { class: 'wg-art-lines' }, h('span', { style: { width: '78%' } }), h('span', { style: { width: '54%', opacity: '.6' } })));
+  } else if (tp === 'nowplaying' || tp === 'radio' || tp === 'lyrics') {
+    artCls = 'art-media';
+    body = h('div', { class: 'wg-art-body' },
+      h('div', { class: 'wg-art-well' }, rich(d.icon)),
+      h('div', { class: 'wg-art-bars' },
+        h('span', { style: { height: '40%' } }), h('span', { class: 'hi', style: { height: '85%' } }),
+        h('span', { class: 'hi', style: { height: '65%' } }), h('span', { style: { height: '95%' } }), h('span', { style: { height: '50%' } })));
+  } else if (tp === 'clock' || tp === 'analog' || tp === 'worldclock') {
+    artCls = 'art-indigo';
+    body = h('div', { class: 'wg-art-body' },
+      h('div', { class: 'wg-art-ring' }, tp === 'analog' ? '12' : '🕒'),
+      h('div', { style: { minWidth: 0 } }, h('div', { class: 'wg-art-big', style: { fontSize: '22px' } }, '12:45'), h('div', { style: { fontSize: '11px', opacity: '.72' } }, 'Wed, Dec 2')));
+  } else if (tp === 'agenda' || tp === 'calendar') {
+    artCls = 'art-amber';
+    body = h('div', { class: 'wg-art-body', style: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'center', gap: '4px' } },
+      h('span', { style: { fontSize: '10px', fontWeight: '700', color: '#ff6961', letterSpacing: '.06em' } }, 'DEC'),
+      h('div', { class: 'row', style: { gap: '8px', alignItems: 'baseline' } }, h('span', { class: 'wg-art-big', style: { fontSize: '24px' } }, '2'), h('span', { style: { fontSize: '11px', opacity: '.72' } }, '2 events')));
+  } else if (tp === 'stat' || tp === 'gauge' || tp === 'chart' || tp === 'gpu' || tp === 'topprocs' || tp === 'quotaring' || tp === 'quotas' || tp === 'codexbar') {
+    artCls = 'art-emerald';
+    body = h('div', { class: 'wg-art-body' },
+      h('div', { class: 'wg-art-ring' }, '76%'),
+      h('div', { class: 'wg-art-lines' }, h('span', { style: { width: '90%', background: 'rgba(255,255,255,.55)' } }), h('span', { style: { width: '62%' } }), h('span', { style: { width: '74%' } })));
+  } else if (tp === 'shortcuts' || tp === 'app-dock' || tp === 'apps') {
+    body = h('div', { class: 'wg-art-body' },
+      h('div', { class: 'wg-art-pills' }, h('span', {}, '⌘'), h('span', {}, '🎵'), h('span', {}, '🔒'), h('span', {}, '⚡')));
+  } else if (tp === 'stocks' || tp === 'crypto' || tp === 'exchange') {
+    artCls = 'art-emerald';
+    body = h('div', { class: 'wg-art-body', style: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'center', gap: '6px' } },
+      h('span', { style: { fontSize: '12px', fontWeight: '700', color: '#4ade80' } }, '▲ +2.14%'),
+      h('div', { class: 'wg-art-bars', style: { height: '24px' } }, h('span', { style: { height: '35%' } }), h('span', { style: { height: '55%' } }), h('span', { style: { height: '48%' } }), h('span', { class: 'hi', style: { height: '82%' } }), h('span', { class: 'hi', style: { height: '96%' } })));
+  } else {
+    body = h('div', { class: 'wg-art-body' },
+      h('div', { class: 'wg-art-well' }, rich(d.icon)),
+      h('div', { class: 'wg-art-lines' }, h('span', { style: { width: '85%' } }), h('span', { style: { width: '58%', opacity: '.6' } })));
+  }
+  const wide = d.w >= 4 ? ' wide' : '';
+  const lg = d.h >= 4 ? ' lg' : '';
+  const block = h('div', { class: 'wg-block' + (artCls ? ' ' + artCls : '') },
+    h('span', { class: 'wg-size' }, `${d.w}×${d.h}`),
+    h('div', { class: 'wg-art-head' }, rich(d.icon), h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, d.category || 'Widget')),
+    body);
+  return { cls: 'wg-tile' + wide + lg, block };
+}
+
 let palQuery = '';
 function renderPalette() {
+  const baseList = galleryStackAdd
+    ? catalog.widgets.filter((d) => !['stack', 'command'].includes(d.type))
+    : catalog.widgets;
+  const allCats = [...new Set(baseList.map((d) => d.category || 'Other'))];
+  if (palCat && !allCats.includes(palCat)) palCat = '';
+  const catsBox = $('palCats');
+  if (catsBox) {
+    const catRow = (id, ico, label, count) => h('button', {
+      type: 'button',
+      class: 'wg-cat-btn' + (palCat === id ? ' on' : ''),
+      onclick: () => { palCat = id; renderPalette(); }
+    }, h('span', { class: 'wg-cat-ico' }, ico), h('span', { class: 'nm' }, label), h('span', { class: 'cnt' }, String(count)));
+    catsBox.replaceChildren(
+      catRow('', icon('layout-grid' in ICONS ? 'layout-grid' : 'plus'), tc('All Widgets'), baseList.length),
+      ...allCats.map((cat) => {
+        const first = baseList.find((w) => (w.category || 'Other') === cat);
+        const cnt = baseList.filter((w) => (w.category || 'Other') === cat).length;
+        return catRow(cat, rich(first?.icon || '◻'), cat, cnt);
+      }));
+  }
   const q = palQuery.trim().toLowerCase();
-  const list = catalog.widgets.filter((d) => !q || `${d.name} ${d.desc} ${d.type} ${d.category}`.toLowerCase().includes(q));
-  const groups = [...new Set(list.map((d) => d.category || 'Other'))];
-  $('palette').replaceChildren(...(list.length ? groups.flatMap((g) => [h('div', { class: 'pal-cat' }, g),
-    ...list.filter((d) => (d.category || 'Other') === g).map((d) => h('button', {
-      class: 'pal',
+  const list = baseList.filter((d) => (!palCat || (d.category || 'Other') === palCat) && (!q || `${d.name} ${d.desc} ${d.type} ${d.category}`.toLowerCase().includes(q)));
+  const tileFor = (d) => {
+    const { cls, block } = widgetBlockArt(d);
+    return h('button', {
+      type: 'button',
+      class: cls,
       title: d.desc,
-      draggable: 'true',
+      draggable: galleryStackAdd ? 'false' : 'true',
       ondragstart: (e) => {
         e.dataTransfer.setData('application/phonebox-widget-type', d.type);
         e.dataTransfer.setData('text/plain', d.type);
         e.dataTransfer.effectAllowed = 'copy';
       },
-      onclick: () => addWidget(d)
-    },
-      h('span', { class: 'pal-ico' }, rich(d.icon)), h('span', {}, h('b', {}, d.name), h('small', {}, d.desc))))]) : [h('p', { class: 'hint' }, t('s.js.noWidgetMatch'))]));
+      onclick: () => {
+        if (galleryStackAdd) { const cb = galleryStackAdd; closeWidgetGallery(); cb(d.type); }
+        else addWidget(d);
+      }
+    }, block, h('div', { class: 'wg-meta' }, h('b', {}, d.name), h('small', {}, d.desc)));
+  };
+
+  const sections = [];
+  if (!palCat && !q) {
+    const sugg = SUGGESTED_TYPES.map((tp) => baseList.find((w) => w.type === tp)).filter(Boolean);
+    if (sugg.length) {
+      sections.push(h('div', { class: 'wg-sec-title' }, tc('Suggestions')), h('div', { class: 'wg-grid' }, ...sugg.map(tileFor)));
+    }
+  }
+  const groups = [...new Set(list.map((d) => d.category || 'Other'))];
+  for (const g of groups) {
+    sections.push(
+      h('div', { class: 'wg-sec-title' }, g),
+      h('div', { class: 'wg-grid' }, ...list.filter((d) => (d.category || 'Other') === g).map(tileFor)));
+  }
+  $('palette').replaceChildren(...(sections.length ? sections : [h('p', { class: 'hint' }, t('s.js.noWidgetMatch'))]));
+}
+
+function spotAtTarget(page, ww, hh, minW, minH, tx, ty) {
+  const cols = gridCols(), rows = gridRows();
+  if (tx < 0 || ty < 0 || tx >= cols || ty >= rows) return null;
+  ww = Math.min(ww, cols - tx); hh = Math.min(hh, rows - ty);
+  for (let h2 = hh; h2 >= Math.min(minH, hh); h2--)
+    for (let w2 = ww; w2 >= Math.min(minW, ww); w2--)
+      if (tx + w2 <= cols && ty + h2 <= rows && !overlaps(page, null, tx, ty, w2, h2)) {
+        const spot = { x: tx, y: ty, w: w2, h: h2 };
+        if (uprightOn()) return null;
+        if (ownUpright(page)) {
+          const u = uprightSpot(page, w2, h2, minW, minH);
+          if (u) spot.upright = u;
+        }
+        return spot;
+      }
+  return null;
 }
 
 function addWidget(d) {
   const p = curPage();
-  const spot = newWidgetSpot(p, d.w, d.h, d.minW, d.minH);
+  let spot = targetCell ? spotAtTarget(p, d.w, d.h, d.minW, d.minH, targetCell.x, targetCell.y) : null;
+  if (!spot) spot = newWidgetSpot(p, d.w, d.h, d.minW, d.minH);
+  targetCell = null;
+  renderTargetCellPill();
   if (!spot) { toast(t('s.js.noFreeSpace'), true); return; }
   p.widgets.push({ id: '', type: d.type, ...spot, options: defaultOptions(d.type) });
   tidyUpright(p);
   selWidget = p.widgets.length - 1;
+  closeWidgetGallery();
   changed(); renderCanvas(); renderInspector(); renderTabsOnly();
   $('pageTabs').querySelectorAll('.pt-n')[selPage].textContent = p.widgets.length;
 }
@@ -2195,7 +2975,14 @@ function renderInspector() {
   const box = $('inspector'), p = curPage();
   if (!box) return;
   const w = p?.widgets[selWidget];
-  if (!w) { box.replaceChildren(h('h3', {}, t('s.js.widget')), h('p', { class: 'hint', style: { margin: 0 } }, t('s.js.clickWidget'))); return; }
+  if (!w) {
+    box.replaceChildren(
+      h('div', { class: 'insp-empty' },
+        h('div', { class: 'insp-empty-ico' }, icon('sliders-horizontal')),
+        h('h3', { style: { margin: 0 } }, t('s.js.widget')),
+        h('p', { class: 'hint', style: { margin: 0 } }, t('s.js.clickWidget'))));
+    return;
+  }
   const d = widgetDef(w.type);
   // Upright on the automatic layout, the fields show (and edit) the places the page's own layout would start from;
   // the page gets its own layout only when an edit is accepted.
@@ -2238,7 +3025,10 @@ function renderInspector() {
           p.widgets.push(copy); tidyUpright(p); selWidget = p.widgets.length - 1; changed(); renderCanvas(); renderInspector();
         } }, t('s.js.dup')),
         h('button', { class: 'btn sm danger', onclick: () => {
-          p.widgets.splice(selWidget, 1); tidyUpright(p); selWidget = -1; changed(); renderCanvas(); renderInspector();
+          p.widgets.splice(selWidget, 1); tidyUpright(p); selWidget = -1;
+          if (workbenchMode === 'inspector') { workbenchMode = 'palette'; syncWorkbenchTabs(); }
+          changed(); renderCanvas(); renderInspector(); renderTabsOnly();
+          const pt = $('pageTabs').querySelectorAll('.pt-n')[selPage]; if (pt) pt.textContent = p.widgets.length;
         } }, t('s.js.remove')))),
     h('p', { class: 'hint', style: { margin: '0 0 12px' } }, d.desc),
     ...d.options.filter((o) => optionShown(w, d, o)).flatMap((o) => [...(o.section ? [h('h4', { class: 'opt-section' }, o.section)] : []), optionField(w, o)]),
@@ -2416,7 +3206,8 @@ function renderStackWidgetsOption(w, o) {
     h('button', { type: 'button', class: 'btn sm', onclick: () => {
       const sel = $('stackQuickAdd');
       if (sel?.value) add(sel.value);
-    } }, tc('＋ Add'))
+    } }, tc('＋ Add')),
+    h('button', { type: 'button', class: 'btn sm', onclick: () => openWidgetGallery({ stackAdd: (type) => add(type) }) }, icon('plus', 'm'), tc('Blocks'))
   );
 
   return h('div', { class: 'field' },
@@ -3762,24 +4553,13 @@ function ruleSummary(r) {
   return parts.length ? '· ' + parts.join(' · ') : '· ' + t('s.r.everyDayAtOnce');
 }
 
-// shows which rules hold right now while the Rules section is open
-async function pollRules() {
-  if (!$('rules').classList.contains('on')) return;
-  try {
-    const s = await (await fetch('/api/state')).json();
-    const next = s.rules || [];
-    rulesPausedUntil = s.rulesPaused || null;
-    $('rulesPauseBtn').textContent = rulesPausedUntil ? t('s.r.resumeRules') : t('s.rules.pause1h');
-    $('rulesPausedState').textContent = rulesPausedUntil ? t('s.rules.pausedUntil', { time: new Date(rulesPausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })
-      : t('s.rules.countdown');
-    if (next.join() !== activeRules.join()) { activeRules = next; if (!document.activeElement?.closest?.('#ruleList')) renderRules(); }
-  } catch (_) {}
-}
-setInterval(pollRules, 2000);
 let rulesPausedUntil = null;
+async function pollRules() {
+  return pollOverview({ forceRules: true });
+}
 $('rulesPauseBtn').onclick = async () => {
   await fetch(`/api/rules/pause?minutes=${rulesPausedUntil ? 0 : 60}`, { method: 'POST' });
-  pollRules();
+  pollOverview({ forceRules: true });
 };
 
 // ---------------------------------------------------------------- battery care
@@ -3978,6 +4758,26 @@ function repaintDeckIcon(id) {
   forgetDeckPic(id);
   paintDeckIcon(k.querySelector('.ki'), cfg.shortcuts[i]);
 }
+function filterDeck() {
+  const deck = $('deck');
+  if (!deck) return;
+  const q = deckQuery.trim().toLowerCase();
+  let shown = 0;
+  const keys = deck.querySelectorAll('.key:not(.add)');
+  keys.forEach((k) => {
+    const idx = Number(k.dataset.i);
+    const s = cfg.shortcuts[idx];
+    const hit = !q || `${s?.label || ''} ${s?.id || ''} ${s?.cmd || ''} ${s?.args || ''}`.toLowerCase().includes(q);
+    k.hidden = !hit;
+    k.draggable = !q;
+    if (hit) shown++;
+  });
+  if ($('deckCount')) {
+    $('deckCount').textContent = q
+      ? `${shown} / ${cfg.shortcuts.length}`
+      : tcv('{n} keys', { n: cfg.shortcuts.length });
+  }
+}
 function renderDeck() {
   const deck = $('deck');
   deck.style.setProperty('--cols', deckCols());
@@ -3993,7 +4793,11 @@ function renderDeck() {
     deck.append(k);
   });
   deck.append(h('div', { class: 'key add', onclick: addShortcut }, h('span', { class: 'ki' }, icon('plus')), h('span', { class: 'kl' }, t('s.k.newShortcut'))));
+  filterDeck();
   renderEditor();
+}
+if ($('deckSearch')) {
+  $('deckSearch').addEventListener('input', (e) => { deckQuery = e.target.value; filterDeck(); });
 }
 
 function addShortcut() {
@@ -4739,12 +5543,111 @@ function localizeCatalog() {
   }
 }
 
+const MAC_ACCENT_PALETTE = {
+  graphite: { dark: '#8e8e93', light: '#6e6e73' },
+  red: { dark: '#ff453a', light: '#ff3b30' },
+  orange: { dark: '#ff9f0a', light: '#ff9500' },
+  yellow: { dark: '#ffd60a', light: '#ffcc00' },
+  green: { dark: '#32d74b', light: '#28cd41' },
+  blue: { dark: '#0a84ff', light: '#007aff' },
+  purple: { dark: '#bf5af2', light: '#af52de' },
+  pink: { dark: '#ff375f', light: '#ff2d55' },
+  multicolor: { dark: '#0a84ff', light: '#007aff' },
+};
+let macThemeInfo = null;
+let macAppPref = 'auto';
+let macMatPref = 'auto';
+try {
+  const a = localStorage.getItem('pb-mac-appearance');
+  if (a === 'light' || a === 'dark' || a === 'auto') macAppPref = a;
+  const m = localStorage.getItem('pb-mac-material');
+  if (m === 'auto' || m === 'solid') macMatPref = m;
+} catch (_) {}
+
+function macContrastInk(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return '#ffffff';
+  const lin = (c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+  const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+  return (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)) > 0.34 ? '#0b0d12' : '#ffffff';
+}
+
+function applyMacTheme() {
+  const root = document.documentElement;
+  const ctrl = $('macThemeCtrl');
+  const isMac = osName === 'macos';
+  if (ctrl) ctrl.hidden = !isMac;
+  if (!isMac) {
+    root.classList.remove('mac-ui', 'mac-dark', 'mac-light', 'mac-glass', 'mac-solid', 'mac-graphite');
+    root.style.removeProperty('--mac-accent');
+    root.style.removeProperty('--accent');
+    root.style.removeProperty('--accent-ink');
+    return;
+  }
+  const sysDark = macThemeInfo ? macThemeInfo.appearance === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  const app = macAppPref === 'light' ? 'light' : macAppPref === 'dark' ? 'dark' : (sysDark ? 'dark' : 'light');
+  const reduceT = !!macThemeInfo?.reduceTransparency || matchMedia('(prefers-reduced-transparency: reduce)').matches;
+  const mat = macMatPref === 'solid' || (macMatPref === 'auto' && reduceT) ? 'solid' : 'glass';
+  const accentName = macThemeInfo?.accentName || 'blue';
+  const isGraphite = macThemeInfo ? !!macThemeInfo.isGraphite : accentName === 'graphite';
+  const matchesSysApp = macThemeInfo && macThemeInfo.appearance === app;
+  const accentHex = (matchesSysApp && macThemeInfo.accentHex)
+    ? macThemeInfo.accentHex
+    : (MAC_ACCENT_PALETTE[accentName]?.[app] || MAC_ACCENT_PALETTE.blue[app]);
+  const accentInk = (matchesSysApp && macThemeInfo.accentInk)
+    ? macThemeInfo.accentInk
+    : macContrastInk(accentHex);
+
+  root.classList.add('mac-ui');
+  root.classList.toggle('mac-dark', app === 'dark');
+  root.classList.toggle('mac-light', app === 'light');
+  root.classList.toggle('mac-glass', mat === 'glass');
+  root.classList.toggle('mac-solid', mat === 'solid');
+  root.classList.toggle('mac-graphite', isGraphite);
+  root.style.setProperty('--mac-accent', accentHex);
+  root.style.setProperty('--accent', accentHex);
+  root.style.setProperty('--accent-ink', accentInk);
+
+  const accTitle = `${accentName.charAt(0).toUpperCase() + accentName.slice(1)}${reduceT ? ' · ' + tc('Reduced transparency') : ''}`;
+  $('macAppSeg')?.querySelectorAll('button').forEach((b) => {
+    const on = b.dataset.app === macAppPref;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    if (b.dataset.app === 'auto') b.title = `Follow macOS (${accTitle})`;
+  });
+  $('macMatSeg')?.querySelectorAll('button').forEach((b) => {
+    const on = b.dataset.mat === macMatPref;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
+
+$('macAppSeg')?.querySelectorAll('button').forEach((b) => {
+  b.onclick = () => {
+    macAppPref = b.dataset.app || 'auto';
+    try { localStorage.setItem('pb-mac-appearance', macAppPref); } catch (_) {}
+    applyMacTheme();
+  };
+});
+$('macMatSeg')?.querySelectorAll('button').forEach((b) => {
+  b.onclick = () => {
+    macMatPref = b.dataset.mat || 'auto';
+    try { localStorage.setItem('pb-mac-material', macMatPref); } catch (_) {}
+    applyMacTheme();
+  };
+});
+try {
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyMacTheme);
+  matchMedia('(prefers-reduced-transparency: reduce)').addEventListener('change', applyMacTheme);
+} catch (_) {}
+
 function applyOsUi() {
   const pill = $('osPill');
   if (pill && osName) {
     pill.hidden = false;
     pill.textContent = osName === 'macos' ? 'macOS' : osName === 'linux' ? 'Linux' : 'Windows';
   }
+  applyMacTheme();
+  if ($('idxKbd')) $('idxKbd').textContent = osName === 'macos' ? '⌘K' : 'Ctrl+K';
   const adbLabel = $('adbPathLabel');
   if (adbLabel) adbLabel.dataset.i18n = osName === 'windows' ? 's.conn.adbPath' : 's.conn.adbPathUnix';
   const wifiLead = $('wifiLead');
@@ -4909,14 +5812,16 @@ function renderLanStatus() {
 async function loadInfo() {
   try {
     const i = await (await fetch('/api/info')).json();
+    lastInfoData = i;
     $('ver').textContent = 'v' + i.version;
     const pill = $('phone');
-    pill.className = 'pill' + (i.connected ? ' on' : '');
-    pill.querySelector('span').textContent = i.connected ? t('s.conn.connected') + (i.via ? ' · ' + i.via : '') : t('s.conn.notConnected');
     const osBefore = osName;
     osName = i.os || 'windows';
+    macThemeInfo = osName === 'macos' ? (i.macosTheme || null) : null;
     applyOsUi();
     if (window.PhoneBoxI18n && osName !== osBefore) window.PhoneBoxI18n.applyDom();
+    pill.className = 'pill' + (i.connected ? ' on' : '');
+    pill.querySelector('span').textContent = i.connected ? t('s.conn.connected') + (i.via ? ' · ' + i.via : '') : t('s.conn.notConnected');
     if (osName !== osBefore && $('controlSettings')?.childElementCount) renderControlSettings(); // the listening switch is per system
     if (osName !== osBefore && $('editor')?.childElementCount) renderEditor();
     if (osName !== osBefore && $('whExamples')?.childElementCount) renderWebhooks(lanInfo);
@@ -5080,24 +5985,67 @@ $('save').onclick = save;
 $('revert').onclick = () => { cfg = JSON.parse(saved); forgetDeckPics(); renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderCharge(); bindForm(); changed(); };
 // Over USB this also wakes the phone and brings the panel to the front (adb); over Wi-Fi the phone switches to the
 // page selected in the editor through the live stream.
-$('openPhone').onclick = async () => {
-  let info = null;
-  try { info = await (await fetch('/api/info')).json(); } catch (_) { }
-  if (!info?.connected) { toast(t('s.noPhoneConnected'), true); return; }
-  if (info.via === 'USB') await fetch('/api/phone/open', { method: 'POST' });
-  const p = cfg?.pages?.[selPage];
-  // the phone only has the saved pages: a page that is new or hidden in unsaved edits is not there yet
-  let onPhone = null;
-  try { onPhone = (JSON.parse(saved || '{}').pages || []).find((s) => s.id === p?.id && s.enabled !== false); } catch (_) { }
-  if (p?.id && p.enabled !== false && !onPhone) {
-    toast(tcv('Save first: {title} is not on the phone yet', { title: p.title || tc('this page') }), true);
-    return;
-  }
-  if (p?.id && p.enabled !== false) {
-    await fetch('/api/goto/' + encodeURIComponent(p.id) + '?countdown=0', { method: 'POST' });
-    toast(tcv('Showing {title} on the phone', { title: p.title || tc('this page') }));
-  } else toast(t('s.js.openingPanel'));
-};
+$('openPhone').onclick = () => sendPageToPhone(cfg?.pages?.[selPage]);
+$('ovRulesToggle')?.addEventListener('click', async () => {
+  await fetch(`/api/rules/pause?minutes=${rulesPausedUntil ? 0 : 60}`, { method: 'POST' });
+  pollOverview({ forceRules: true });
+});
+
+async function pollOverview({ forceRules = false } = {}) {
+  if (document.hidden && !forceRules) return;
+  try {
+    const [st, wk] = await Promise.all([
+      fetch('/api/state', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/work', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]);
+    if (st) {
+      const next = st.rules || [];
+      rulesPausedUntil = st.rulesPaused || null;
+      const pauseLbl = rulesPausedUntil ? t('s.r.resumeRules') : t('s.rules.pause1h');
+      if ($('rulesPauseBtn')) $('rulesPauseBtn').textContent = pauseLbl;
+      if ($('ovRulesToggle')) $('ovRulesToggle').textContent = rulesPausedUntil ? t('s.r.resumeRules') : tc('Pause rules 1h');
+      if ($('rulesPausedState')) {
+        $('rulesPausedState').textContent = rulesPausedUntil
+          ? t('s.rules.pausedUntil', { time: new Date(rulesPausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })
+          : t('s.rules.countdown');
+      }
+      const ovRules = $('ovRules');
+      if (ovRules) {
+        ovRules.classList.toggle('warn', !!rulesPausedUntil);
+        ovRules.classList.toggle('on', !rulesPausedUntil && next.length > 0);
+        $('ovRulesText').textContent = rulesPausedUntil
+          ? tc('Rules paused')
+          : next.length ? `${tc('Rules')}: ${next.length} ${tc('active')}` : `${tc('Rules')}: ${tc('ready')}`;
+      }
+      const m = st.media;
+      const ovMedia = $('ovMedia');
+      if (ovMedia) {
+        const playing = !!(m && m.playing && (m.title || m.artist));
+        ovMedia.hidden = !playing;
+        if (playing) {
+          $('ovMediaText').textContent = `♪ ${m.title || ''}${m.artist ? ' — ' + m.artist : ''}`.trim();
+        }
+      }
+      if ($('rules')?.classList.contains('on') && next.join() !== activeRules.join()) {
+        activeRules = next;
+        if (!document.activeElement?.closest?.('#ruleList')) renderRules();
+      } else {
+        activeRules = next;
+      }
+    }
+    if (wk && $('ovSessions')) {
+      const list = Array.isArray(wk.sessions) ? wk.sessions : [];
+      const waiting = list.filter((s) => s.status === 'waiting').length;
+      const busy = list.filter((s) => s.status === 'busy').length;
+      $('ovSessions').classList.toggle('warn', waiting > 0);
+      $('ovSessions').classList.toggle('on', waiting === 0 && busy > 0);
+      $('ovSessionsText').textContent = waiting
+        ? `${tc('AI')}: ${waiting} ${tc('waiting')}`
+        : `${tc('AI sessions')}: ${busy || list.length}`;
+    }
+  } catch (_) {}
+}
+setInterval(pollOverview, 3000);
 $('cityBtn').onclick = searchCity;
 function renderUpdate(u) {
   const s = u.status;
@@ -5233,6 +6181,9 @@ refreshWallpaper();
 $('modalClose').onclick = closeModal;
 $('lanPair').onclick = pairOverWifi;
 $('modal').onclick = (e) => { if (e.target.id === 'modal') closeModal(); };
+$('wgDoneBtn')?.addEventListener('click', closeWidgetGallery);
+$('widgetGallery')?.addEventListener('click', (e) => { if (e.target.id === 'widgetGallery') closeWidgetGallery(); });
+$('palSearch')?.addEventListener('input', (e) => { palQuery = e.target.value; renderPalette(); });
 const whTry = (fn, ok) => async () => { try { await fn(); toast(tc(ok)); loadPushed(); } catch (e) { toast(e.message, true); } };
 $('whNotify').onclick = whTry(() => postJson('/api/notify', { title: 'DeskBox', text: tc('Hello from the settings page'), level: 'ok' }), 'Sent — look at the phone');
 $('whPush').onclick = whTry(() => postJson('/api/push/demo', { value: Math.round(Math.random() * 100), unit: '%', sub: tc('sent ') + new Date().toLocaleTimeString() }), 'Pushed "demo"');
@@ -5254,8 +6205,26 @@ $('applyJson').onclick = () => {
   catch (e) { $('jsonErr').textContent = e instanceof SyntaxError ? tc('Invalid settings JSON.') : e.message; }
 };
 $('save').title = (/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+') + 'S';
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('modal').hidden) closeModal(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if ($('widgetGallery') && !$('widgetGallery').hidden) closeWidgetGallery();
+    else if (!$('modal').hidden) closeModal();
+  }
+});
 document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); if (!$('save').disabled) save(); } });
+document.addEventListener('keydown', (e) => {
+  const input = $('idxFilter');
+  if (!input) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault(); input.focus(); input.select(); return;
+  }
+  if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    if (tag !== 'input' && tag !== 'textarea' && tag !== 'select' && !document.activeElement?.isContentEditable) {
+      e.preventDefault(); input.focus(); input.select();
+    }
+  }
+});
 window.addEventListener('beforeunload', (e) => { if (!$('save').disabled) { e.preventDefault(); e.returnValue = ''; } });
 
 // long intro paragraphs show two lines; a click (or Enter) opens the rest
@@ -5351,6 +6320,39 @@ function indexRow(href, slug, title) {
   return a;
 }
 
+const DEFAULT_COLLAPSED_GROUPS = ['data', 'connections', 'device', 'ai', 'system', 'more'];
+let navCollapsedGroups = new Set(DEFAULT_COLLAPSED_GROUPS);
+try {
+  const rawCols = localStorage.getItem('pb-nav-collapsed-v2');
+  if (rawCols !== null) {
+    const savedCols = JSON.parse(rawCols);
+    if (Array.isArray(savedCols)) navCollapsedGroups = new Set(savedCols);
+  }
+  if (localStorage.getItem('pb-nav-hidden') === '1') document.body.classList.add('nav-collapsed');
+} catch (_) {}
+
+function saveNavCollapsedGroups() {
+  try { localStorage.setItem('pb-nav-collapsed-v2', JSON.stringify([...navCollapsedGroups])); } catch (_) {}
+}
+
+function initSidebarToggle() {
+  const btn = $('navToggleBtn');
+  if (!btn) return;
+  btn.replaceChildren(icon('panel-left'));
+  const sync = () => {
+    const hidden = document.body.classList.contains('nav-collapsed');
+    btn.classList.toggle('on', !hidden);
+    btn.setAttribute('aria-expanded', String(!hidden));
+  };
+  sync();
+  btn.onclick = () => {
+    document.body.classList.toggle('nav-collapsed');
+    try { localStorage.setItem('pb-nav-hidden', document.body.classList.contains('nav-collapsed') ? '1' : '0'); } catch (_) {}
+    sync();
+  };
+}
+initSidebarToggle();
+
 // keepView: a save or a language change draws the list again, and a reader in the list keeps their link and its scroll
 function buildIndex({ keepView = false } = {}) {
   const host = $('idxList');
@@ -5361,21 +6363,37 @@ function buildIndex({ keepView = false } = {}) {
   const navTop = nav ? nav.scrollTop : 0;
   for (const card of generalCards()) card.dataset.slug = slugOf(card);
   host.textContent = '';
-  for (const area of AREAS) {
-    const group = h('div', { class: 'idx-group' }, h('span', { class: 'idx-title' }, t(area.key)));
-    group.dataset.area = area.id;
-    if (area.id === 'layout') {
-      for (const id of LAYOUT_ROWS) group.append(indexRow('#' + id, '', t('s.nav.' + id)));
-    } else {
-      for (const card of generalCards().filter((c) => c.dataset.area === area.id)) {
-        group.append(indexRow('#s/' + area.id + '/' + card.dataset.slug, card.dataset.slug, cardTitle(card)));
+
+  const makeSection = (id, titleText, cls, rows) => {
+    const itemsBox = h('div', { class: 'idx-items' }, ...rows);
+    const hdr = h('button', {
+      type: 'button',
+      class: 'idx-title-btn',
+      'aria-expanded': String(!navCollapsedGroups.has(id)),
+      onclick: () => {
+        if (navCollapsedGroups.has(id)) navCollapsedGroups.delete(id);
+        else navCollapsedGroups.add(id);
+        saveNavCollapsedGroups();
+        const isCol = navCollapsedGroups.has(id);
+        box.classList.toggle('collapsed', isCol);
+        hdr.setAttribute('aria-expanded', String(!isCol));
       }
-    }
-    host.append(group);
+    },
+      h('span', {}, titleText),
+      h('span', { class: 'idx-title-meta' }, h('span', { class: 'idx-title-cnt' }, String(rows.length)), icon('chevron-down', 'idx-chev')));
+    const box = h('div', { class: cls + (navCollapsedGroups.has(id) ? ' collapsed' : '') }, hdr, itemsBox);
+    box.dataset.area = id;
+    return box;
+  };
+
+  for (const area of AREAS) {
+    const rows = area.id === 'layout'
+      ? LAYOUT_ROWS.map((id) => indexRow('#' + id, '', t('s.nav.' + id)))
+      : generalCards().filter((c) => c.dataset.area === area.id).map((card) => indexRow('#s/' + area.id + '/' + card.dataset.slug, card.dataset.slug, cardTitle(card)));
+    host.append(makeSection(area.id, t(area.key), 'idx-group', rows));
   }
-  const rest = h('div', { class: 'idx-rest' }, h('span', { class: 'idx-sub' }, t('s.idx.more')));
-  for (const id of LEGACY_ROWS) rest.append(indexRow('#' + id, '', t('s.nav.' + id)));
-  host.append(rest);
+  const restRows = LEGACY_ROWS.map((id) => indexRow('#' + id, '', t('s.nav.' + id)));
+  host.append(makeSection('more', t('s.idx.more'), 'idx-rest', restRows));
   refreshIndexStatus();
   filterIndex(query);
   markIndex({ reveal: !keepView });
@@ -5407,7 +6425,17 @@ function markIndex({ reveal = true } = {}) {
   document.querySelectorAll('#nav a').forEach((a) => {
     const current = r.legacy || r.area === 'layout' ? a.dataset.section === open : a.dataset.slug === open;
     a.classList.toggle('on', current);
-    if (current) { a.setAttribute('aria-current', 'page'); row = a; } else a.removeAttribute('aria-current');
+    if (current) {
+      a.setAttribute('aria-current', 'page');
+      row = a;
+      const grp = a.closest('.idx-group, .idx-rest');
+      if (grp && grp.classList.contains('collapsed')) {
+        grp.classList.remove('collapsed');
+        const id = grp.dataset.area;
+        if (id) { navCollapsedGroups.delete(id); saveNavCollapsedGroups(); }
+        grp.querySelector('.idx-title-btn')?.setAttribute('aria-expanded', 'true');
+      }
+    } else a.removeAttribute('aria-current');
   });
   if (row && reveal) revealIndexRow(row);
 }
@@ -5437,6 +6465,7 @@ function filterIndex(query) {
       if (hit) visible++;
     });
     group.hidden = visible === 0;
+    group.classList.toggle('filtering', !!needle && visible > 0);
     shown += visible;
   });
   const empty = $('idxEmpty');
@@ -5482,6 +6511,7 @@ route();
 measureHeader();
 fitLeads();
 load();
+pollOverview();
 setInterval(loadInfo, 5000);
 </script>
 </body>

@@ -28,6 +28,8 @@ pub mod smc;
 pub mod sys_ffi;
 #[cfg(target_os = "macos")]
 pub mod system;
+#[cfg(target_os = "macos")]
+pub mod theme;
 
 #[cfg(target_os = "macos")]
 use deskbox_core::traits::{

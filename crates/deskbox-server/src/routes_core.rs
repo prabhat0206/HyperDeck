@@ -65,6 +65,10 @@ pub async fn get_info(State(state): State<AppState>) -> Response {
     };
     let adb_path = find_adb(cfg.adb_path.as_deref()).map(|p| p.to_string_lossy().to_string());
     let webview_problem = WebViewDoctor::diagnose_recent(&state.phones.all(), now_unix_ms());
+    #[cfg(target_os = "macos")]
+    let macos_theme = Some(deskbox_macos::theme::read_macos_theme());
+    #[cfg(not(target_os = "macos"))]
+    let macos_theme: Option<Value> = None;
 
     Json(serde_json::json!({
         "version": VERSION,
@@ -80,6 +84,7 @@ pub async fn get_info(State(state): State<AppState>) -> Response {
         "usbProblem": state.adb.usb_problem(),
         "webviewProblem": webview_problem,
         "bridgeRefused": state.clipboard_bridge.refused(),
+        "macosTheme": macos_theme,
     }))
     .into_response()
 }
