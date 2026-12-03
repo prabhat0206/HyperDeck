@@ -195,7 +195,11 @@ impl ShortcutRunner {
         let muted = audio.and_then(|a| a.snapshot()).map(|s| s.muted);
         let mut map = HashMap::new();
         for sc in &cfg.shortcuts {
-            if !(sc.toggle || sc.cmd == "builtin:mute" || sc.cmd == "builtin:phone-mic") {
+            if !(sc.toggle
+                || sc.cmd == "builtin:mute"
+                || sc.cmd == "builtin:phone-mic"
+                || sc.cmd == "builtin:openclaw-talk")
+            {
                 continue;
             }
             if let Some(on) = self.state_of(sc, &snap, muted) {

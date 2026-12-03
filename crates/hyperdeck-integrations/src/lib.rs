@@ -6,6 +6,8 @@ pub mod github;
 pub mod llamaswap;
 pub mod lyrics;
 pub mod media;
+pub mod openclaw;
+pub mod openclaw_voice;
 pub mod opencode_approvals;
 pub mod plex;
 pub mod quotas;

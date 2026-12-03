@@ -38,6 +38,8 @@ use hyperdeck_integrations::github::GitHubMonitor;
 use hyperdeck_integrations::llamaswap::LlamaSwapMonitor;
 use hyperdeck_integrations::lyrics::LyricsService;
 use hyperdeck_integrations::media::MediaMonitor;
+use hyperdeck_integrations::openclaw::OpenClawClient;
+use hyperdeck_integrations::openclaw_voice::{OpenClawVoiceEngine, VoiceStartOptions};
 use hyperdeck_integrations::opencode_approvals::OpenCodeApprovals;
 use hyperdeck_integrations::plex::PlexControl;
 use hyperdeck_integrations::quotas::QuotaMonitor;
@@ -396,6 +398,16 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
     let quotas = QuotaMonitor::new(cfg_store.clone(), wake.clone(), paths.local_dir.clone());
     let llamaswap = LlamaSwapMonitor::new(cfg_store.clone());
     let approvals = ApprovalStore::new(push.clone());
+    let openclaw = OpenClawClient::new(
+        paths,
+        cfg_store.clone(),
+        approvals.clone(),
+        push.clone(),
+        idle.clone(),
+    );
+    sessions.set_openclaw(openclaw.clone());
+    let openclaw_voice =
+        OpenClawVoiceEngine::new(cfg_store.clone(), openclaw.clone(), push.clone());
     let opencode_approvals =
         OpenCodeApprovals::new(approvals.clone(), Some(cfg_store.clone()), idle.clone());
     let media = MediaMonitor::new(state_signal.clone());
@@ -434,13 +446,59 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
     let mqtt_conn = MqttConnection::new(cfg_store.clone(), mqtt_feed.clone());
     let mqtt_actions = MqttActions::new(cfg_store.clone(), push.clone(), mqtt_conn.clone());
 
+    let phone_mic = PhoneMic::new(cfg_store.clone());
+
     let run_shortcut_fn: RunShortcutFn = {
         let sc_runner = shortcuts.clone();
         let p_store = push.clone();
         let a_ctrl = audio_control.clone();
         let proc_mon = procs.clone();
         let adb_ref = adb.clone();
+        let pm_ref = phone_mic.clone();
+        let ocv_ref = openclaw_voice.clone();
         Arc::new(move |cfg: &AgentConfig, id: &str| {
+            if let Some(sc) = cfg.shortcuts.iter().find(|s| s.id == id) {
+                if sc.cmd == "builtin:phone-mic" {
+                    match sc.args.as_deref().unwrap_or("").trim().to_ascii_lowercase().as_str() {
+                        "mute" => pm_ref.set_muted(true),
+                        "unmute" => pm_ref.set_muted(false),
+                        _ => {
+                            pm_ref.toggle();
+                        }
+                    }
+                    return Ok(());
+                }
+                if sc.cmd == "builtin:openclaw-talk" {
+                    let arg = sc.args.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+                    let v_ref = ocv_ref.clone();
+                    if let Ok(h) = tokio::runtime::Handle::try_current() {
+                        h.spawn(async move {
+                            let cur = v_ref.status()["state"].as_str().unwrap_or("idle").to_string();
+                            let _ = match arg.as_str() {
+                                "start" => v_ref.start_session(VoiceStartOptions::default()).await,
+                                "stop" => v_ref.stop_session(Some("detach")).await,
+                                "interrupt" => v_ref.interrupt(Some("shortcut")).await,
+                                _ if cur == "idle" || cur == "error" => {
+                                    v_ref.start_session(VoiceStartOptions::default()).await
+                                }
+                                _ if cur == "speaking" => v_ref.interrupt(Some("shortcut")).await,
+                                _ => v_ref.stop_session(Some("detach")).await,
+                            };
+                        });
+                    }
+                    return Ok(());
+                }
+                if sc.cmd == "builtin:openclaw-say" {
+                    let text = sc.args.as_deref().unwrap_or("").trim().to_string();
+                    let v_ref = ocv_ref.clone();
+                    if let Ok(h) = tokio::runtime::Handle::try_current() {
+                        h.spawn(async move {
+                            let _ = v_ref.speak_text(&text, None).await;
+                        });
+                    }
+                    return Ok(());
+                }
+            }
             let sleep_flag = cfg.display.lock_phone_with_shortcut;
             let adb_inner = adb_ref.clone();
             let on_locked = move || {
@@ -472,7 +530,29 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
         let a_ctrl = audio_control.clone();
         let proc_mon = procs.clone();
         let adb_ref = adb.clone();
+        let pm_ref = phone_mic.clone();
+        let ocv_ref = openclaw_voice.clone();
         Arc::new(move |cfg: &AgentConfig, cmd: &str| {
+            if cmd == "builtin:phone-mic" {
+                pm_ref.toggle();
+                return Ok(());
+            }
+            if cmd == "builtin:openclaw-talk" {
+                let v_ref = ocv_ref.clone();
+                if let Ok(h) = tokio::runtime::Handle::try_current() {
+                    h.spawn(async move {
+                        let cur = v_ref.status()["state"].as_str().unwrap_or("idle").to_string();
+                        let _ = if cur == "idle" || cur == "error" {
+                            v_ref.start_session(VoiceStartOptions::default()).await
+                        } else if cur == "speaking" {
+                            v_ref.interrupt(Some("builtin")).await
+                        } else {
+                            v_ref.stop_session(Some("detach")).await
+                        };
+                    });
+                }
+                return Ok(());
+            }
             let sc = Shortcut {
                 label: cmd.to_string(),
                 cmd: cmd.to_string(),
@@ -541,7 +621,6 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
     let stocks = StockService::new(cfg_store.clone());
     let guba = Arc::new(GubaFeed::new());
     let spectrum = SpectrumAnalyzer::new(cfg_store.clone());
-    let phone_mic = PhoneMic::new(cfg_store.clone());
 
     let idle_fn: IdleSecFn = {
         let i = idle.clone();
@@ -633,6 +712,8 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
         github: github.clone(),
         quotas: quotas.clone(),
         llamaswap: llamaswap.clone(),
+        openclaw: openclaw.clone(),
+        openclaw_voice: openclaw_voice.clone(),
         approvals: approvals.clone(),
         media: media.clone(),
         lyrics,
@@ -733,6 +814,7 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
     let _github_handle = github.clone().spawn();
     let _quotas_handles = quotas.clone().spawn();
     let _llamaswap_handles = llamaswap.clone().spawn();
+    let _openclaw_handle = openclaw.clone().spawn();
     let _opencode_handle = opencode_approvals.clone().spawn();
     let _media_handle = media.clone().spawn();
 
@@ -853,6 +935,7 @@ async fn stop_agent(running: RunningAgent) {
     state.github.stop();
     state.quotas.stop();
     state.llamaswap.stop();
+    state.openclaw.stop();
     running.opencode_approvals.stop();
     state.media.stop();
     state.clipboard_bridge.stop();

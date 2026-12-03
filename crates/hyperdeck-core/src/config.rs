@@ -378,6 +378,8 @@ pub struct AgentConfig {
     pub llama_swap: LlamaSwapConfig,
     #[serde(rename = "opencode")]
     pub open_code: OpenCodeConfig,
+    #[serde(rename = "openclaw")]
+    pub open_claw: OpenClawConfig,
     pub pages: Vec<PageConfig>,
     pub shortcuts: Vec<Shortcut>,
     pub rules: Vec<RuleConfig>,
@@ -425,6 +427,7 @@ impl Default for AgentConfig {
             warp: WarpConfig::default(),
             llama_swap: LlamaSwapConfig::default(),
             open_code: OpenCodeConfig::default(),
+            open_claw: OpenClawConfig::default(),
             pages: Vec::new(),
             shortcuts: Vec::new(),
             rules: Vec::new(),
@@ -626,7 +629,8 @@ impl AgentConfig {
                 let (icon_rev, icon_upload) = shortcut_icon(s);
                 let toggle = s.toggle
                     || s.cmd == "builtin:mute"
-                    || s.cmd == "builtin:phone-mic";
+                    || s.cmd == "builtin:phone-mic"
+                    || s.cmd == "builtin:openclaw-talk";
                 let cycle = s.cmd == "builtin:cycle"
                     && s.cycle.as_ref().is_some_and(|c| !c.is_empty());
                 serde_json::json!({
@@ -715,6 +719,18 @@ impl AgentConfig {
             },
             "opencode": {
                 "alwaysCountdownSec": self.open_code.always_countdown_sec,
+            },
+            "openclaw": {
+                "enabled": self.open_claw.enabled,
+                "sessions": self.open_claw.sessions,
+                "shareConversation": self.open_claw.share_conversation,
+                "alwaysCountdownSec": self.open_claw.always_countdown_sec,
+                "voiceEnabled": self.open_claw.voice.enabled,
+                "voiceMode": self.open_claw.voice.mode,
+                "playbackTarget": self.open_claw.voice.playback_target,
+                "vadBargeIn": self.open_claw.voice.vad_barge_in,
+                "interruptOnSpeech": self.open_claw.voice.interrupt_on_speech,
+                "silenceTimeoutMs": self.open_claw.voice.silence_timeout_ms,
             },
             "workBuddy": {
                 "phoneApprovals": self.work_buddy.phone_approvals,
@@ -1369,6 +1385,217 @@ impl Default for OpenCodeConfig {
             always_countdown_sec: default_10(),
             watch_wsl: false,
             share_session_titles: false,
+        }
+    }
+}
+
+fn default_openclaw_silence_ms() -> i32 {
+    900
+}
+
+fn default_openclaw_playback_target() -> String {
+    "phone".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OpenClawVoiceConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaker_voice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default = "default_openclaw_playback_target")]
+    pub playback_target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_device: Option<String>,
+    pub vad_barge_in: bool,
+    pub interrupt_on_speech: bool,
+    pub silence_timeout_ms: i32,
+    pub use_phone_mic_for_mac: bool,
+}
+
+impl Default for OpenClawVoiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: default_auto(),
+            provider: None,
+            model: None,
+            speaker_voice: None,
+            language: None,
+            playback_target: default_openclaw_playback_target(),
+            output_device: None,
+            vad_barge_in: true,
+            interrupt_on_speech: true,
+            silence_timeout_ms: default_openclaw_silence_ms(),
+            use_phone_mic_for_mac: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OpenClawConfig {
+    pub enabled: bool,
+    pub auto_discover: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway_url: Option<String>,
+    pub auth_mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tls_fingerprint: Option<String>,
+    pub sessions: bool,
+    pub share_session_titles: bool,
+    pub share_conversation: bool,
+    pub phone_approvals: bool,
+    pub only_when_away: bool,
+    pub timeout_sec: i32,
+    pub always_countdown_sec: i32,
+    pub hooks: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_session_key: Option<String>,
+    pub voice: OpenClawVoiceConfig,
+}
+
+impl Default for OpenClawConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_discover: true,
+            gateway_url: None,
+            auth_mode: default_auto(),
+            token: None,
+            password: None,
+            tls_fingerprint: None,
+            sessions: true,
+            share_session_titles: false,
+            share_conversation: false,
+            phone_approvals: true,
+            only_when_away: false,
+            timeout_sec: default_90(),
+            always_countdown_sec: default_10(),
+            hooks: true,
+            agent_id: None,
+            default_session_key: None,
+            voice: OpenClawVoiceConfig::default(),
+        }
+    }
+}
+
+impl OpenClawConfig {
+    fn clean_opt(val: Option<&str>, max: usize) -> Option<String> {
+        let cleaned: String = val
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(cap_chars(trimmed, max))
+        }
+    }
+
+    pub fn normalized(mut c: Self) -> Self {
+        c.gateway_url = Self::clean_opt(c.gateway_url.as_deref(), 512).filter(|u| {
+            let low = u.to_ascii_lowercase();
+            low.starts_with("ws://")
+                || low.starts_with("wss://")
+                || low.starts_with("http://")
+                || low.starts_with("https://")
+        });
+        c.auth_mode = match c.auth_mode.trim().to_ascii_lowercase().as_str() {
+            "token" => "token".to_string(),
+            "password" => "password".to_string(),
+            "none" => "none".to_string(),
+            _ => "auto".to_string(),
+        };
+        c.token = c.token.and_then(|t| {
+            if t.is_empty() {
+                None
+            } else {
+                Some(cap_chars(t.trim(), 2048))
+            }
+        });
+        c.password = c.password.and_then(|p| {
+            if p.is_empty() {
+                None
+            } else {
+                Some(cap_chars(&p, 2048))
+            }
+        });
+        c.tls_fingerprint = MqttConfig::clean_fingerprint(c.tls_fingerprint.as_deref());
+        c.timeout_sec = c.timeout_sec.clamp(10, 3600);
+        c.always_countdown_sec = c.always_countdown_sec.clamp(0, 60);
+        c.agent_id = Self::clean_opt(c.agent_id.as_deref(), 128);
+        c.default_session_key = Self::clean_opt(c.default_session_key.as_deref(), 256);
+
+        c.voice.mode = match c.voice.mode.trim().to_ascii_lowercase().as_str() {
+            "realtime" => "realtime".to_string(),
+            "stt-tts" | "stt_tts" => "stt-tts".to_string(),
+            "transcription" => "transcription".to_string(),
+            _ => "auto".to_string(),
+        };
+        c.voice.provider = Self::clean_opt(c.voice.provider.as_deref(), 64);
+        c.voice.model = Self::clean_opt(c.voice.model.as_deref(), 128);
+        c.voice.speaker_voice = Self::clean_opt(c.voice.speaker_voice.as_deref(), 128);
+        c.voice.language = Self::clean_opt(c.voice.language.as_deref(), 16)
+            .map(|l| l.to_ascii_lowercase());
+        c.voice.playback_target = match c.voice.playback_target.trim().to_ascii_lowercase().as_str() {
+            "mac" => "mac".to_string(),
+            "both" => "both".to_string(),
+            _ => "phone".to_string(),
+        };
+        c.voice.output_device = Self::clean_opt(c.voice.output_device.as_deref(), 128);
+        c.voice.silence_timeout_ms = c.voice.silence_timeout_ms.clamp(200, 5000);
+        c
+    }
+
+    pub fn redact_json(root: &mut Map<String, Value>) {
+        let Some(Value::Object(oc)) = root.get_mut("openclaw") else {
+            return;
+        };
+        let token_set = oc
+            .get("token")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty());
+        let password_set = oc
+            .get("password")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty());
+        oc.remove("token");
+        oc.remove("password");
+        oc.insert("tokenSet".to_string(), Value::Bool(token_set));
+        oc.insert("passwordSet".to_string(), Value::Bool(password_set));
+    }
+
+    pub fn keep_secrets(proposed: &mut AgentConfig, stored: &OpenClawConfig) {
+        if proposed.open_claw.token.is_none() {
+            if let Some(ref tok) = stored.token {
+                proposed.open_claw.token = Some(tok.clone());
+            }
+        }
+        if proposed.open_claw.password.is_none() {
+            if let Some(ref pw) = stored.password {
+                proposed.open_claw.password = Some(pw.clone());
+            }
         }
     }
 }
@@ -2749,6 +2976,7 @@ pub fn normalize_config(mut c: AgentConfig, stale_ids: Option<&HashSet<String>>)
         .collect();
 
     c.mqtt = MqttConfig::normalized(c.mqtt);
+    c.open_claw = OpenClawConfig::normalized(c.open_claw);
     if !MIC_SOURCES.contains(&c.phone_mic.source.as_str()) {
         c.phone_mic.source = "mic-camcorder".to_string();
     }
@@ -3648,6 +3876,7 @@ impl ConfigStore {
         }
         MqttConfig::keep_password(proposed, &stored.mqtt);
         SlackConfig::keep_token(proposed, &stored.slack);
+        OpenClawConfig::keep_secrets(proposed, &stored.open_claw);
     }
 
     pub fn lan_port_collides_with_local(json: &str, local_port: i32) -> bool {
@@ -3730,6 +3959,8 @@ fn lower_first_keys_recursive(v: Value) -> Value {
             for (k, val) in map {
                 let nk = if k.eq_ignore_ascii_case("opencode") {
                     "opencode".to_string()
+                } else if k.eq_ignore_ascii_case("openclaw") {
+                    "openclaw".to_string()
                 } else {
                     let mut chars = k.chars();
                     match chars.next() {
@@ -3972,6 +4203,63 @@ mod tests {
         let a3 = store.get_arc();
         assert!(!Arc::ptr_eq(&a1, &a3));
         assert_eq!(a3.weather.city, "Cupertino");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn openclaw_config_normalizes_redacts_and_preserves_secrets() {
+        let dir = std::env::temp_dir().join(format!("pb_oc_cfg_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        write_private_atomic(&path, crate::paths::DEFAULT_MACOS_CONFIG.as_bytes()).unwrap();
+
+        let store = ConfigStore::new(path);
+        let v1 = store.version();
+        let mut cfg = store.get();
+        cfg.open_claw.enabled = true;
+        cfg.open_claw.gateway_url = Some("  wss://claw.example:18789/  ".to_string());
+        cfg.open_claw.auth_mode = "PASSWORD".to_string();
+        cfg.open_claw.token = Some("tok-123".to_string());
+        cfg.open_claw.password = Some("pw-456".to_string());
+        cfg.open_claw.tls_fingerprint = Some("AA:BB:CC:DD:".repeat(8));
+        cfg.open_claw.timeout_sec = 9999;
+        cfg.open_claw.voice.mode = "STT-TTS".to_string();
+        cfg.open_claw.voice.silence_timeout_ms = 50;
+
+        let _v2 = store
+            .save(&serde_json::to_string_pretty(&cfg).unwrap(), Some(v1))
+            .unwrap();
+        let saved = store.get();
+        assert_eq!(saved.open_claw.gateway_url.as_deref(), Some("wss://claw.example:18789/"));
+        assert_eq!(saved.open_claw.auth_mode, "password");
+        assert_eq!(saved.open_claw.timeout_sec, 3600);
+        assert_eq!(saved.open_claw.voice.mode, "stt-tts");
+        assert_eq!(saved.open_claw.voice.silence_timeout_ms, 200);
+        assert_eq!(
+            saved.open_claw.tls_fingerprint.as_deref(),
+            Some("aabbccdd".repeat(8).as_str())
+        );
+
+        let mut val = serde_json::to_value(&saved).unwrap();
+        OpenClawConfig::redact_json(val.as_object_mut().unwrap());
+        let oc = val.get("openclaw").unwrap();
+        assert!(oc.get("token").is_none());
+        assert!(oc.get("password").is_none());
+        assert_eq!(oc.get("tokenSet"), Some(&Value::Bool(true)));
+        assert_eq!(oc.get("passwordSet"), Some(&Value::Bool(true)));
+
+        let mut proposed = saved.clone();
+        proposed.open_claw.token = None;
+        proposed.open_claw.password = None;
+        store.preserve_secrets(&mut proposed);
+        assert_eq!(proposed.open_claw.token.as_deref(), Some("tok-123"));
+        assert_eq!(proposed.open_claw.password.as_deref(), Some("pw-456"));
+
+        let public = saved.to_public(None, |_| (None, false), None, false, Some(true));
+        assert!(public["openclaw"].get("token").is_none());
+        assert!(public["openclaw"].get("password").is_none());
+        assert_eq!(public["openclaw"]["enabled"], Value::Bool(true));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

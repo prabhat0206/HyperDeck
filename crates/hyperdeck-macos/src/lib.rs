@@ -17,6 +17,8 @@ pub mod menubar;
 #[cfg(target_os = "macos")]
 pub mod pasteboard;
 #[cfg(target_os = "macos")]
+pub mod pcm_out;
+#[cfg(target_os = "macos")]
 pub mod privacy;
 #[cfg(target_os = "macos")]
 pub mod processes;

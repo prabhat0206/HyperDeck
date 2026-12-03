@@ -85,8 +85,10 @@ mod tests {
         assert!(is_widget("discord"));
         assert!(is_widget("discord-bar"));
         assert!(is_widget("app-dock"));
+        assert!(is_widget("openclaw-voice"));
         assert!(!is_widget("mac-dock"));
         assert_eq!(min_size("clock"), (2, 1));
         assert!(template(Some("home")).is_some());
+        assert!(template(Some("openclaw")).is_some());
     }
 }

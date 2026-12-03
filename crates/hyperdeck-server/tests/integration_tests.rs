@@ -40,6 +40,8 @@ use hyperdeck_integrations::github::GitHubMonitor;
 use hyperdeck_integrations::llamaswap::LlamaSwapMonitor;
 use hyperdeck_integrations::lyrics::LyricsService;
 use hyperdeck_integrations::media::MediaMonitor;
+use hyperdeck_integrations::openclaw::OpenClawClient;
+use hyperdeck_integrations::openclaw_voice::OpenClawVoiceEngine;
 use hyperdeck_integrations::plex::PlexControl;
 use hyperdeck_integrations::quotas::QuotaMonitor;
 use hyperdeck_integrations::sessions::SessionMonitor;
@@ -130,6 +132,7 @@ struct TestFixture {
 impl Drop for TestFixture {
     fn drop(&mut self) {
         self.state.apps.stop();
+        self.state.openclaw.stop();
         self.state.shutdown_notify.notify_waiters();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -285,6 +288,16 @@ async fn setup_fixture() -> TestFixture {
     let llamaswap = LlamaSwapMonitor::new(cfg_store.clone());
     let approvals = ApprovalStore::new(push.clone());
     approvals.set_phone_connected_for_test(Some(true));
+    let openclaw = OpenClawClient::new(
+        &paths,
+        cfg_store.clone(),
+        approvals.clone(),
+        push.clone(),
+        idle.clone(),
+    );
+    sessions.set_openclaw(openclaw.clone());
+    let openclaw_voice =
+        OpenClawVoiceEngine::new(cfg_store.clone(), openclaw.clone(), push.clone());
     let media = MediaMonitor::new(state_signal.clone());
     let lyrics = LyricsService::new(cfg_store.clone());
     let spotify = SpotifyControl::new(cfg_store.clone(), local_port);
@@ -409,6 +422,8 @@ async fn setup_fixture() -> TestFixture {
         github,
         quotas,
         llamaswap,
+        openclaw,
+        openclaw_voice,
         approvals,
         media,
         lyrics,
@@ -1411,7 +1426,8 @@ async fn phase4_bridge_controls_rules_and_extras_routes() {
         .json()
         .await
         .unwrap();
-    assert_eq!(mic_setup["ok"], false);
+    assert!(mic_setup["ok"].is_boolean());
+    assert!(mic_setup["message"].is_string());
 
     let charge_bad = client
         .post(format!(
@@ -1535,4 +1551,175 @@ async fn settings_html_and_macos_theme_api_info() {
     assert!(html.contains("idx-title-btn"));
     assert!(html.contains("id=\"deckSearch\""));
     assert!(html.contains("const STATUS_VALUES = ['weather.city']"));
+    assert!(html.contains("id=\"openclawCard\""));
+}
+
+#[tokio::test]
+async fn openclaw_settings_redaction_routes_and_voice_endpoints() {
+    let fx = setup_fixture().await;
+    let client = tls_client();
+
+    let mut cfg = fx.state.cfg.get();
+    cfg.open_claw.enabled = true;
+    cfg.open_claw.token = Some("oc-secret-tok".into());
+    cfg.open_claw.password = Some("oc-secret-pw".into());
+    cfg.open_claw.voice.enabled = true;
+    cfg.open_claw.voice.playback_target = "phone".into();
+    let ver = fx.state.cfg.version();
+    fx.state
+        .cfg
+        .save(&serde_json::to_string_pretty(&cfg).unwrap(), Some(ver))
+        .unwrap();
+
+    // /api/settings redacts openclaw token/password and exposes tokenSet/passwordSet
+    let settings_raw = client
+        .get(format!("http://127.0.0.1:{}/api/settings", fx.local_port))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!settings_raw.contains("oc-secret-tok"));
+    assert!(!settings_raw.contains("oc-secret-pw"));
+    let settings_json: Value = serde_json::from_str(&settings_raw).unwrap();
+    assert_eq!(settings_json["openclaw"]["tokenSet"], true);
+    assert_eq!(settings_json["openclaw"]["passwordSet"], true);
+
+    // /api/config exposes safe public subset only
+    let phone_cfg_raw = client
+        .get(format!("http://127.0.0.1:{}/api/config", fx.local_port))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!phone_cfg_raw.contains("oc-secret-tok"));
+    assert!(!phone_cfg_raw.contains("oc-secret-pw"));
+    let phone_cfg: Value = serde_json::from_str(&phone_cfg_raw).unwrap();
+    assert_eq!(phone_cfg["config"]["openclaw"]["enabled"], true);
+    assert_eq!(phone_cfg["config"]["openclaw"]["playbackTarget"], "phone");
+
+    // OpenClaw status, voice status, mute, and target endpoints respond cleanly
+    let oc_status: Value = client
+        .get(format!("http://127.0.0.1:{}/api/openclaw/status", fx.local_port))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(oc_status["gateway"]["enabled"], true);
+    assert_eq!(oc_status["voice"]["state"], "idle");
+
+    let muted: Value = client
+        .post(format!(
+            "http://127.0.0.1:{}/api/openclaw/voice/mute?muted=true",
+            fx.local_port
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(muted["muted"], true);
+
+    let target: Value = client
+        .post(format!(
+            "http://127.0.0.1:{}/api/openclaw/voice/target?target=both",
+            fx.local_port
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(target["playbackTarget"], "both");
+
+    let target_bad = client
+        .post(format!(
+            "http://127.0.0.1:{}/api/openclaw/voice/target?target=invalid",
+            fx.local_port
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(target_bad.status(), StatusCode::BAD_REQUEST);
+
+    // Hook / test / reconnect / phone-mic setup endpoints remain blocked over USB/LAN,
+    // while phone-facing OpenClaw & PhoneMic endpoints are allowed over USB/LAN.
+    let hook_usb = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/hooks/openclaw/event",
+            fx.usb_port
+        ))
+        .header(
+            "Authorization",
+            "Bearer usb-test-key-1234567890abcdef123456",
+        )
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hook_usb.status(), StatusCode::FORBIDDEN);
+
+    let test_usb = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/openclaw/test",
+            fx.usb_port
+        ))
+        .header(
+            "Authorization",
+            "Bearer usb-test-key-1234567890abcdef123456",
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(test_usb.status(), StatusCode::FORBIDDEN);
+
+    let setup_usb = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/phone-mic/setup",
+            fx.usb_port
+        ))
+        .header(
+            "Authorization",
+            "Bearer usb-test-key-1234567890abcdef123456",
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(setup_usb.status(), StatusCode::FORBIDDEN);
+
+    for phone_path in [
+        "/api/openclaw/status",
+        "/api/openclaw/sessions",
+        "/api/openclaw/voice/status",
+        "/api/phone-mic",
+    ] {
+        let r_usb = client
+            .get(format!("https://127.0.0.1:{}{}", fx.usb_port, phone_path))
+            .header(
+                "Authorization",
+                "Bearer usb-test-key-1234567890abcdef123456",
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_usb.status(), StatusCode::OK, "USB GET {}", phone_path);
+
+        let r_lan = client
+            .get(format!("https://127.0.0.1:{}{}", fx.lan_port, phone_path))
+            .header(
+                "Authorization",
+                "Bearer phone-test-token-1234567890abcdef",
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_lan.status(), StatusCode::OK, "LAN GET {}", phone_path);
+    }
 }

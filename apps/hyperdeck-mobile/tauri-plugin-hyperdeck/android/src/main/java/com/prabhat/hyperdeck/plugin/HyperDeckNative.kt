@@ -123,6 +123,12 @@ object HyperDeckNative {
     @Volatile
     var bridgeEventDispatcher: ((String, String) -> Unit)? = null
 
+    @Volatile
+    var voiceEventDispatcher: ((String) -> Unit)? = null
+
+    @Volatile
+    var voiceAudioDispatcher: ((ByteArray) -> Unit)? = null
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun ensureLoaded() {
@@ -199,6 +205,16 @@ object HyperDeckNative {
         bridgeEventDispatcher?.invoke(event, data)
     }
 
+    @JvmStatic
+    fun onNativeVoiceEvent(json: String) {
+        voiceEventDispatcher?.invoke(json)
+    }
+
+    @JvmStatic
+    fun onNativeVoiceAudio(pcm: ByteArray) {
+        voiceAudioDispatcher?.invoke(pcm)
+    }
+
     external fun nativeInit(
         dataDir: String,
         usbKey: String,
@@ -257,4 +273,18 @@ object HyperDeckNative {
     external fun nativeGetBridgePrefs(): String
 
     external fun nativeSetBridgePrefs(prefsJson: String)
+
+    external fun nativeVoiceStart(optionsJson: String): Boolean
+
+    external fun nativeVoiceStop(disposition: String): Boolean
+
+    external fun nativeVoiceCommand(cmdJson: String): Boolean
+
+    external fun nativeVoiceSendPcm(pcm: ByteArray)
+
+    external fun nativePhoneMicStart(sampleRateHz: Int): Boolean
+
+    external fun nativePhoneMicStop(): Boolean
+
+    external fun nativePhoneMicSendPcm(pcm: ByteArray)
 }

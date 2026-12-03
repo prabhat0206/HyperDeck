@@ -35,6 +35,8 @@ use hyperdeck_integrations::github::GitHubMonitor;
 use hyperdeck_integrations::llamaswap::LlamaSwapMonitor;
 use hyperdeck_integrations::lyrics::LyricsService;
 use hyperdeck_integrations::media::MediaMonitor;
+use hyperdeck_integrations::openclaw::OpenClawClient;
+use hyperdeck_integrations::openclaw_voice::OpenClawVoiceEngine;
 use hyperdeck_integrations::plex::PlexControl;
 use hyperdeck_integrations::quotas::QuotaMonitor;
 use hyperdeck_integrations::sessions::SessionMonitor;
@@ -199,6 +201,8 @@ pub struct AppState {
     pub github: Arc<GitHubMonitor>,
     pub quotas: Arc<QuotaMonitor>,
     pub llamaswap: Arc<LlamaSwapMonitor>,
+    pub openclaw: Arc<OpenClawClient>,
+    pub openclaw_voice: Arc<OpenClawVoiceEngine>,
     pub approvals: Arc<ApprovalStore>,
     pub media: Arc<MediaMonitor>,
     pub lyrics: Arc<LyricsService>,

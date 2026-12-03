@@ -10,7 +10,9 @@ use std::collections::HashMap;
 
 use hyperdeck_adb::find_adb;
 use hyperdeck_core::catalog::catalog_json;
-use hyperdeck_core::config::{apply_note_edit, ConfigStore, MqttConfig, SaveError, SlackConfig, CONFLICT_MSG};
+use hyperdeck_core::config::{
+    apply_note_edit, ConfigStore, MqttConfig, OpenClawConfig, SaveError, SlackConfig, CONFLICT_MSG,
+};
 use hyperdeck_core::helpers::shortcut_program_revision;
 use hyperdeck_core::media_stores::{content_revision, ICON_MAX_BYTES, WALLPAPER_MAX_BYTES};
 use hyperdeck_core::pairing::PairingCodes;
@@ -162,6 +164,7 @@ pub async fn get_settings(
         }
         MqttConfig::redact_json(root);
         SlackConfig::redact_json(root);
+        OpenClawConfig::redact_json(root);
     }
 
     let body = serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string());
@@ -268,6 +271,7 @@ pub async fn put_settings(
         body
     };
 
+    let before_cfg = state.cfg.get();
     let save_res = {
         let _lock = state.icon_commit.lock().unwrap();
         state.cfg.save(&effective_body, expected)
@@ -282,6 +286,17 @@ pub async fn put_settings(
             state.photos.forget_cache();
             state.cameras.settings_saved();
             state.mqtt_conn.notify_config_changed();
+            state.phone_mic.sync_config();
+            if before_cfg.open_claw.enabled != current.open_claw.enabled
+                || before_cfg.open_claw.auto_discover != current.open_claw.auto_discover
+                || before_cfg.open_claw.gateway_url != current.open_claw.gateway_url
+                || before_cfg.open_claw.token != current.open_claw.token
+                || before_cfg.open_claw.password != current.open_claw.password
+                || before_cfg.open_claw.sessions != current.open_claw.sessions
+                || before_cfg.open_claw.phone_approvals != current.open_claw.phone_approvals
+            {
+                state.openclaw.reconnect();
+            }
             state.adb.poke_reconcile();
             state.state_signal.poke();
             tracing::info!("settings saved");
@@ -431,9 +446,25 @@ pub fn build_state_value(state: &AppState, ev_since: Option<i64>) -> Value {
         .map(|since| state.push.since(since))
         .unwrap_or_default();
     let media = state.control_deck.effective_media(state.media.peek());
-    let toggles = state
+    let mut toggles = state
         .shortcuts
         .states(&cfg, &state.push, Some(&state.audio));
+    let voice_snap = cfg.open_claw.enabled.then(|| state.openclaw_voice.status());
+    let voice_active = voice_snap
+        .as_ref()
+        .and_then(|v| v["state"].as_str())
+        .is_some_and(|s| s != "idle" && s != "error");
+    for sc in &cfg.shortcuts {
+        if sc.cmd == "builtin:phone-mic" {
+            toggles
+                .get_or_insert_with(HashMap::new)
+                .insert(sc.id.clone(), state.phone_mic.enabled() && !state.phone_mic.is_muted());
+        } else if sc.cmd == "builtin:openclaw-talk" {
+            toggles
+                .get_or_insert_with(HashMap::new)
+                .insert(sc.id.clone(), voice_active);
+        }
+    }
     let cycles = state.shortcuts.cycle_states(&cfg);
     let obs_snap = state.obs.snapshot();
     let obs_val = if obs_snap.connected {
@@ -466,6 +497,12 @@ pub fn build_state_value(state: &AppState, ev_since: Option<i64>) -> Value {
         "toggles": toggles,
         "cycles": cycles,
         "phoneMic": state.phone_mic.phone_state(),
+        "openclaw": voice_snap.map(|v| serde_json::json!({
+            "connected": state.openclaw.is_connected(),
+            "voiceState": v["state"],
+            "voiceMuted": v["muted"],
+            "playbackTarget": v["playbackTarget"],
+        })),
     })
 }
 

@@ -745,6 +745,25 @@ fn ca_write_scope_u32(device: u32, selector: u32, scope: u32, element: u32, mut 
     }
 }
 
+pub fn default_output_device() -> Option<(u32, String, String)> {
+    let dev = read_selected_output()?.id;
+    let name = device_name(dev).unwrap_or_else(|| format!("Device {}", dev));
+    let uid = device_uid(dev).unwrap_or_else(|| dev.to_string());
+    Some((dev, uid, name))
+}
+
+pub fn list_virtual_or_output_devices() -> Vec<(u32, String, String)> {
+    let mut out = Vec::new();
+    for dev in all_audio_devices() {
+        if has_streams(dev, OUTPUT) {
+            let name = device_name(dev).unwrap_or_else(|| format!("Device {}", dev));
+            let uid = device_uid(dev).unwrap_or_else(|| dev.to_string());
+            out.push((dev, uid, name));
+        }
+    }
+    out
+}
+
 fn all_audio_devices() -> Vec<u32> {
     let addr = AudioObjectPropertyAddress {
         selector: DEVICES,

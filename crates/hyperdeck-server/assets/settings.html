@@ -1349,7 +1349,7 @@ html.mac-ui .idx-title-btn { padding: 6px 10px; }
         <h3 data-i18n="s.phoneMic.title">Phone mic</h3>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="phoneMic.enabled" aria-labelledby="phoneMicEnabledLabel"><span></span></label> <span id="phoneMicEnabledLabel" data-i18n="s.phoneMic.enable">Use the phone's microphone as a computer microphone</span></div>
         <div class="row" style="margin-bottom:8px"><button class="btn sm" id="phoneMicSetup" data-setup="/api/phone-mic/setup" data-i18n="s.phoneMic.setup">Set up</button><span class="hint" id="phoneMicSetupState" aria-live="polite"></span></div>
-        <p class="hint" style="margin:0 0 12px" data-i18n="s.phoneMic.hint">The phone's mic plays into a virtual cable such as VB-CABLE; apps pick the cable's other end (CABLE Output) as their microphone. Set up checks for the cable, downloads scrcpy-server 5.0.1 from GitHub if it is missing, and turns the mic on. The phone must be on USB. More options: Advanced › JSON (phoneMic).</p>
+        <p class="hint" id="phoneMicHint" style="margin:0 0 12px" data-i18n="s.phoneMic.hint">The phone's mic plays into a virtual cable such as VB-CABLE; apps pick the cable's other end (CABLE Output) as their microphone. Set up checks for the cable, downloads scrcpy-server 5.0.1 from GitHub if it is missing, and turns the mic on. The phone must be on USB. More options: Advanced › JSON (phoneMic).</p>
         <div class="row" style="margin:4px 0 8px"><label class="switch"><input type="checkbox" data-bind="phoneMic.startMuted" aria-labelledby="phoneMicMutedLabel"><span></span></label> <span id="phoneMicMutedLabel" data-i18n="s.phoneMic.startMuted">Start muted</span></div>
         <div class="row"><button class="btn sm" id="phoneMicMute" data-i18n="s.phoneMic.toggle">Mute / unmute</button><span class="hint" id="phoneMicState"></span></div>
         <p class="hint" style="margin:6px 0 0" data-i18n="s.phoneMic.muteNote">Mute only silences the mic on this computer; while the phone mic is on, the phone keeps recording. Turn it off to stop recording.</p>
@@ -1526,6 +1526,52 @@ html.mac-ui .idx-title-btn { padding: 6px 10px; }
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="warp.sessions" aria-labelledby="warpSessionsLabel"><span></span></label> <span id="warpSessionsLabel">Show Warp sessions</span></div>
         <label class="check"><input type="checkbox" data-bind="warp.shareSessionTitles"> <span>Show Warp session titles on the phone</span></label>
         <label class="check"><input type="checkbox" data-bind="warp.includeCloudRuns"> <span>Also include Oz cloud &amp; CLI runs (uses standalone <code>oz</code> CLI when available; skips Warp.app's bundled wrapper on macOS to prevent Dock flashes)</span></label>
+      </div>
+
+      <div class="card" data-status="openclaw.enabled" data-area="ai" id="openclawCard">
+        <h3>OpenClaw Gateway &amp; Voice Talk</h3>
+        <div class="row" style="margin-bottom:8px;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <div class="row"><label class="switch"><input type="checkbox" data-bind="openclaw.enabled" aria-labelledby="openclawEnabledLabel"><span></span></label> <span id="openclawEnabledLabel">Connect to OpenClaw Gateway</span></div>
+          <span class="hint" id="openclawLiveBadge" role="status">Off</span>
+        </div>
+        <p class="hint" style="margin:0 0 12px">Connects directly over WebSocket v4 using Ed25519 device auth to sync OpenClaw sessions, transcripts, cron jobs, exec/plugin approvals, and full-duplex Realtime Voice Talk (via OpenClaw <code>talk.session.*</code> gateway-relay or turn-based TTS). Leave URL/credentials blank to auto-discover from <code>~/.openclaw/openclaw.json</code>.</p>
+        <label class="check"><input type="checkbox" data-bind="openclaw.autoDiscover"> <span>Auto-discover Gateway URL and credentials from <code>~/.openclaw/openclaw.json</code></span></label>
+        <div class="grid2" style="margin-top:8px">
+          <div class="field"><label for="openclawGatewayUrl">Gateway WebSocket URL (empty = auto)</label><input id="openclawGatewayUrl" type="text" data-bind="openclaw.gatewayUrl" placeholder="ws://127.0.0.1:18789" autocomplete="off" spellcheck="false"></div>
+          <div class="field"><label for="openclawAuthMode">Auth mode</label><select id="openclawAuthMode" data-bind="openclaw.authMode"><option value="auto">Auto</option><option value="token">Token</option><option value="password">Password</option><option value="none">None</option></select></div>
+          <div class="field"><label for="openclawToken">Gateway token (write-only)</label><input id="openclawToken" type="password" autocomplete="new-password" spellcheck="false"><button class="btn sm" id="openclawTokenRemove" hidden>Remove saved token</button></div>
+          <div class="field"><label for="openclawPassword">Gateway password (write-only)</label><input id="openclawPassword" type="password" autocomplete="new-password" spellcheck="false"><button class="btn sm" id="openclawPasswordRemove" hidden>Remove saved password</button></div>
+          <div class="field"><label for="openclawDefaultSession">Default session key</label><input id="openclawDefaultSession" type="text" data-bind="openclaw.defaultSessionKey" placeholder="agent:main:main" autocomplete="off" spellcheck="false"></div>
+          <div class="field"><label for="openclawCountdown">Always-allow countdown (seconds)</label><input id="openclawCountdown" type="number" min="0" max="60" data-bind="openclaw.alwaysCountdownSec" data-type="int"></div>
+        </div>
+        <div style="margin-top:8px">
+          <label class="check"><input type="checkbox" data-bind="openclaw.sessions"> <span>Show OpenClaw sessions on the AI sessions widget</span></label>
+          <label class="check"><input type="checkbox" data-bind="openclaw.shareSessionTitles"> <span>Show OpenClaw session titles on the phone</span></label>
+          <label class="check"><input type="checkbox" data-bind="openclaw.shareConversation"> <span>Show OpenClaw transcripts on the phone and allow quick replies / chat sends</span></label>
+          <label class="check"><input type="checkbox" data-bind="openclaw.phoneApprovals"> <span>Ask on the phone for OpenClaw exec &amp; plugin approvals</span></label>
+          <label class="check"><input type="checkbox" data-bind="openclaw.onlyWhenAway"> <span>Only ask on the phone when I am away from the computer</span></label>
+        </div>
+        <h4 style="margin:14px 0 8px;font-size:13px;opacity:.9">Realtime Voice Talk</h4>
+        <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="openclaw.voice.enabled" aria-labelledby="openclawVoiceLabel"><span></span></label> <span id="openclawVoiceLabel">Enable OpenClaw Voice Talk</span></div>
+        <div class="grid2">
+          <div class="field"><label for="openclawVoiceMode">Voice mode</label><select id="openclawVoiceMode" data-bind="openclaw.voice.mode"><option value="auto">Auto (Realtime if configured, else STT → TTS)</option><option value="realtime">Realtime (Gateway Relay full-duplex)</option><option value="stt-tts">Turn-based (STT → Chat → TTS)</option><option value="transcription">Transcription only</option></select></div>
+          <div class="field"><label for="openclawPlaybackTarget">Voice playback output</label><select id="openclawPlaybackTarget" data-bind="openclaw.voice.playbackTarget"><option value="phone">Phone speaker</option><option value="mac">Mac speakers</option><option value="both">Phone &amp; Mac</option></select></div>
+          <div class="field"><label for="openclawVoiceProvider">Voice provider (empty = gateway default)</label><input id="openclawVoiceProvider" type="text" list="openclawProvidersList" data-bind="openclaw.voice.provider" placeholder="auto" autocomplete="off" spellcheck="false"><datalist id="openclawProvidersList"></datalist></div>
+          <div class="field"><label for="openclawVoiceModel">Voice model (empty = gateway default)</label><input id="openclawVoiceModel" type="text" list="openclawModelsList" data-bind="openclaw.voice.model" placeholder="auto" autocomplete="off" spellcheck="false"><datalist id="openclawModelsList"></datalist></div>
+          <div class="field"><label for="openclawSpeakerVoice">Speaker voice (empty = gateway default)</label><input id="openclawSpeakerVoice" type="text" list="openclawVoicesList" data-bind="openclaw.voice.speakerVoice" placeholder="auto" autocomplete="off" spellcheck="false"><datalist id="openclawVoicesList"></datalist></div>
+          <div class="field"><label for="openclawVoiceSilence">VAD silence timeout (ms)</label><input id="openclawVoiceSilence" type="number" min="200" max="5000" step="50" data-bind="openclaw.voice.silenceTimeoutMs" data-type="int"></div>
+        </div>
+        <div style="margin-top:6px">
+          <label class="check"><input type="checkbox" data-bind="openclaw.voice.vadBargeIn"> <span>Allow barge-in (speaking cancels current AI speech immediately)</span></label>
+          <label class="check"><input type="checkbox" data-bind="openclaw.voice.interruptOnSpeech"> <span>Interrupt active OpenClaw turn when speech starts</span></label>
+          <label class="check"><input type="checkbox" data-bind="openclaw.voice.usePhoneMicForMac"> <span>Also forward Phone Mic audio stream into active OpenClaw Voice sessions</span></label>
+        </div>
+        <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+          <button class="btn sm" id="openclawTestBtn">Test connection</button>
+          <button class="btn sm" id="openclawReconnectBtn">Reconnect</button>
+          <button class="btn sm" id="openclawCatalogBtn">Refresh talk catalog</button>
+          <span class="hint" id="openclawTestState" role="status"></span>
+        </div>
       </div>
 
       <div class="card" data-area="device" id="bridgeCard" style="display:none">
@@ -1958,6 +2004,8 @@ const PRESETS_LINUX = [
   ['builtin:monitor-off', 'Built-in: turn monitors off (X11)'],
   ['builtin:lock', 'Built-in: lock the session'],
   ['builtin:wake', 'Built-in: wake a computer (Wake-on-LAN; args: MAC)'],
+  ['builtin:openclaw-talk', 'Built-in: OpenClaw Voice Talk (start / stop / interrupt)'],
+  ['builtin:openclaw-say', 'Built-in: speak text via OpenClaw TTS (args: text)'],
 ];
 const PRESETS_MACOS = [
   ['', 'Pick a preset…'],
@@ -1969,6 +2017,9 @@ const PRESETS_MACOS = [
   ['builtin:monitor-off', 'Built-in: sleep the display'],
   ['builtin:lock', 'Built-in: lock (sleeps the display)'],
   ['builtin:wake', 'Built-in: wake a computer (Wake-on-LAN; args: MAC)'],
+  ['builtin:phone-mic', 'Built-in: phone mic mute / unmute (args: mute or unmute)'],
+  ['builtin:openclaw-talk', 'Built-in: OpenClaw Voice Talk (start / stop / interrupt)'],
+  ['builtin:openclaw-say', 'Built-in: speak text via OpenClaw TTS (args: text)'],
 ];
 const presets = () => (osName === 'linux' ? PRESETS_LINUX : osName === 'macos' ? PRESETS_MACOS : PRESETS);
 const PRESETS = [
@@ -1985,6 +2036,8 @@ const PRESETS = [
   ['builtin:lock', 'Built-in: lock the PC'],
   ['builtin:wake', 'Built-in: wake a computer (Wake-on-LAN; args: MAC)'],
   ['builtin:phone-mic', 'Built-in: phone mic mute / unmute (args: mute or unmute to set it)'],
+  ['builtin:openclaw-talk', 'Built-in: OpenClaw Voice Talk (start / stop / interrupt)'],
+  ['builtin:openclaw-say', 'Built-in: speak text via OpenClaw TTS (args: text)'],
 ];
 
 let cfg = null;        // settings being edited
@@ -4088,7 +4141,114 @@ async function renderMqttState() {
   } catch (_) { $('mqttState').textContent = ''; }
 }
 setInterval(renderMqttState, 3000);
-// Phone mic: live state under the settings (Windows only; the agent leaves it off elsewhere).
+// OpenClaw write-only token/password + live connection & talk catalog helpers
+function renderOpenClaw() {
+  const oc = cfg.openclaw || {};
+  const tokSaved = !!oc.tokenSet && oc.token !== '';
+  const pwSaved = !!oc.passwordSet && oc.password !== '';
+  if ($('openclawToken')) {
+    $('openclawToken').value = typeof oc.token === 'string' ? oc.token : '';
+    $('openclawToken').placeholder = tokSaved ? '••••••••' : 'auto / empty';
+    $('openclawTokenRemove').hidden = !tokSaved;
+  }
+  if ($('openclawPassword')) {
+    $('openclawPassword').value = typeof oc.password === 'string' ? oc.password : '';
+    $('openclawPassword').placeholder = pwSaved ? '••••••••' : 'auto / empty';
+    $('openclawPasswordRemove').hidden = !pwSaved;
+  }
+}
+if ($('openclawToken')) {
+  $('openclawToken').oninput = () => {
+    cfg.openclaw ??= {};
+    if ($('openclawToken').value) cfg.openclaw.token = $('openclawToken').value;
+    else if (cfg.openclaw.tokenSet && $('openclawTokenRemove').hidden) cfg.openclaw.token = '';
+    else delete cfg.openclaw.token;
+    changed();
+  };
+  $('openclawTokenRemove').onclick = () => { cfg.openclaw.token = ''; $('openclawToken').value = ''; renderOpenClaw(); changed(); };
+}
+if ($('openclawPassword')) {
+  $('openclawPassword').oninput = () => {
+    cfg.openclaw ??= {};
+    if ($('openclawPassword').value) cfg.openclaw.password = $('openclawPassword').value;
+    else if (cfg.openclaw.passwordSet && $('openclawPasswordRemove').hidden) cfg.openclaw.password = '';
+    else delete cfg.openclaw.password;
+    changed();
+  };
+  $('openclawPasswordRemove').onclick = () => { cfg.openclaw.password = ''; $('openclawPassword').value = ''; renderOpenClaw(); changed(); };
+}
+function populateOpenClawCatalog(cat) {
+  if (!cat) return;
+  const provs = new Set();
+  const models = new Set();
+  const voices = new Set();
+  for (const grpKey of ['realtime', 'speech', 'transcription']) {
+    const grp = cat[grpKey];
+    if (!grp || !Array.isArray(grp.providers)) continue;
+    for (const p of grp.providers) {
+      if (p.id) provs.add(p.id);
+      if (Array.isArray(p.models)) p.models.forEach((m) => { if (typeof m === 'string') models.add(m); else if (m?.id) models.add(m.id); });
+      if (Array.isArray(p.voices)) p.voices.forEach((v) => { if (typeof v === 'string') voices.add(v); else if (v?.id) voices.add(v.id); });
+    }
+  }
+  const fill = (id, set) => {
+    const dl = $(id);
+    if (dl) dl.replaceChildren(...[...set].map((v) => h('option', { value: v })));
+  };
+  fill('openclawProvidersList', provs);
+  fill('openclawModelsList', models);
+  fill('openclawVoicesList', voices);
+}
+async function refreshOpenClawStatus(loadCatalog = false) {
+  if (document.hidden || !$('openclawLiveBadge')) return;
+  try {
+    const s = await (await fetch('/api/openclaw/status', { cache: 'no-store' })).json();
+    const gw = s.gateway || {};
+    const v = s.voice || {};
+    let txt = !gw.enabled ? 'Off' : gw.connected ? `Connected (${gw.gatewayUrl || 'gateway'})` : gw.connecting ? 'Connecting…' : (gw.lastError ? `Disconnected: ${gw.lastError}` : 'Disconnected');
+    if (gw.enabled && gw.connected) {
+      txt += ` · ${gw.sessionCount || 0} sessions · ${gw.cronCount || 0} crons`;
+      if (v.state && v.state !== 'idle') txt += ` · voice: ${v.state}`;
+    } else if (gw.enabled && gw.source) {
+      txt += ` · ${gw.source}`;
+    }
+    $('openclawLiveBadge').textContent = txt;
+    if (loadCatalog && gw.connected) {
+      const cat = await (await fetch('/api/openclaw/talk/catalog?refresh=true', { cache: 'no-store' })).json();
+      if (!cat.error) populateOpenClawCatalog(cat);
+    }
+  } catch (_) {}
+}
+if ($('openclawTestBtn')) {
+  $('openclawTestBtn').onclick = async () => {
+    $('openclawTestState').textContent = 'testing…';
+    try {
+      const oc = cfg.openclaw || {};
+      const body = { gatewayUrl: oc.gatewayUrl || undefined, token: oc.token || undefined, password: oc.password || undefined };
+      const r = await (await fetch('/api/openclaw/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+      $('openclawTestState').textContent = r.ok ? `Connected (${r.gatewayUrl} · ${r.source})` : `Failed: ${r.error || 'unknown error'}`;
+    } catch (_) { $('openclawTestState').textContent = 'Could not reach HyperDeck'; }
+  };
+  $('openclawReconnectBtn').onclick = async () => {
+    $('openclawTestState').textContent = 'reconnecting…';
+    try {
+      await fetch('/api/openclaw/reconnect', { method: 'POST' });
+      setTimeout(() => refreshOpenClawStatus(true), 800);
+      $('openclawTestState').textContent = 'Reconnect triggered';
+    } catch (_) { $('openclawTestState').textContent = 'Failed'; }
+  };
+  $('openclawCatalogBtn').onclick = async () => {
+    $('openclawTestState').textContent = 'loading catalog…';
+    try {
+      const r = await (await fetch('/api/openclaw/talk/catalog?refresh=true', { cache: 'no-store' })).json();
+      if (r.error) $('openclawTestState').textContent = r.error;
+      else { populateOpenClawCatalog(r); $('openclawTestState').textContent = `Loaded modes: ${(r.modes || []).join(', ')}`; }
+    } catch (_) { $('openclawTestState').textContent = 'Could not load catalog'; }
+  };
+  setInterval(() => refreshOpenClawStatus(false), 4000);
+}
+
+// Phone mic: live state under the settings (Windows & macOS CoreAudio).
 async function renderPhoneMicState() {
   if (document.hidden || !$('phoneMicState')) return;
   try {
@@ -5665,6 +5825,10 @@ function applyOsUi() {
   if ($('opencodeWatchWslRow')) $('opencodeWatchWslRow').hidden = osName !== 'windows';
   if ($('followComputerLockOption')) $('followComputerLockOption').style.display = osName === 'macos' ? '' : 'none';
   if ($('bridgeCard')) $('bridgeCard').style.display = osName === 'macos' ? '' : 'none';
+  if ($('phoneMicHint') && osName === 'macos') {
+    $('phoneMicHint').removeAttribute('data-i18n');
+    $('phoneMicHint').textContent = 'Streams your phone microphone into a macOS CoreAudio virtual device (such as BlackHole 2ch) over USB or Wi-Fi so Discord, Zoom, or macOS apps can use it. Click Set up to detect BlackHole 2ch and enable Phone Mic.';
+  }
 }
 
 function applyLanguageUi(langPref) {
@@ -5751,6 +5915,8 @@ function bindForm() {
   renderMqtt();
   renderSlack();
   renderSlackScopes();
+  renderOpenClaw();
+  refreshOpenClawStatus(true);
   renderClaudeDirs();
   renderBridge();
   renderClaudeAnswers();
@@ -5832,7 +5998,7 @@ async function loadInfo() {
     const lhmText = t(lhmKey);
     lhmStatus.dataset.i18n = lhmKey;
     if (lhmStatus.textContent !== lhmText) lhmStatus.textContent = lhmText;
-    if ($('phoneMicCard')) { $('phoneMicCard').hidden = osName !== 'windows'; if (osName === 'windows') renderPhoneMicState(); }
+    if ($('phoneMicCard')) { $('phoneMicCard').hidden = osName !== 'windows' && osName !== 'macos'; if (osName === 'windows' || osName === 'macos') renderPhoneMicState(); }
     refreshIndexStatus(); // the index offers only the settings this system has, so it follows the hidden flags above
     // a setting that turned out not to exist here (the page opened it a moment ago, before detection) leaves an empty
     // pane: open the first one its area does have, once, instead of on every refresh of this loop
@@ -5921,6 +6087,19 @@ function fillDefaults() {
   cfg.pi = { sessions: false, shareSessionTitles: false, phoneApprovals: false, ...cfg.pi };
   cfg.gentleShell = { sessions: false, shareSessionTitles: false, phoneApprovals: false, ...cfg.gentleShell };
   cfg.warp = { sessions: false, shareSessionTitles: false, includeCloudRuns: false, ...cfg.warp };
+  cfg.openclaw = {
+    enabled: false, autoDiscover: true, gatewayUrl: '', authMode: 'auto',
+    sessions: true, shareSessionTitles: false, shareConversation: false,
+    phoneApprovals: true, onlyWhenAway: false, alwaysCountdownSec: 10, hooks: true,
+    defaultSessionKey: '',
+    ...cfg.openclaw,
+    voice: {
+      enabled: true, mode: 'auto', provider: '', model: '', speakerVoice: '',
+      language: '', playbackTarget: 'phone', outputDevice: '',
+      vadBargeIn: true, interruptOnSpeech: true, silenceTimeoutMs: 900, usePhoneMicForMac: false,
+      ...(cfg.openclaw?.voice || {}),
+    },
+  };
 }
 
 async function load({ keepView = false } = {}) {

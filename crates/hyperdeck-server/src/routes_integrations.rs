@@ -1,13 +1,16 @@
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::ws::{Message, WebSocket};
+use axum::extract::{Path, Query, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use hyperdeck_integrations::agent_hooks::{CodexHook, CursorHook, PiHook, WorkBuddyHook, ClaudeHook};
+use futures_util::{SinkExt, StreamExt};
+use hyperdeck_integrations::agent_hooks::{ClaudeHook, CodexHook, CursorHook, PiHook, WorkBuddyHook};
 use hyperdeck_integrations::approvals::{CancelOnDrop, CancelToken};
 use hyperdeck_integrations::claude_transcript::ClaudeTranscript;
 use hyperdeck_integrations::discord::{DiscordFavorites, DiscordMonitor};
 use hyperdeck_integrations::llamaswap::LlamaSwapMonitor;
+use hyperdeck_integrations::openclaw_voice::{VoiceStartOptions, VoiceWsOut};
 use hyperdeck_integrations::sessions::WorkFeed;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -718,4 +721,470 @@ pub async fn get_plex_check(State(state): State<AppState>) -> Response {
 
 pub async fn get_plex_playlists(State(state): State<AppState>) -> Response {
     Json(state.plex.playlists().await).into_response()
+}
+
+// ---- OpenClaw Gateway & Voice Talk ----
+
+pub async fn get_openclaw_status(State(state): State<AppState>) -> Response {
+    Json(json!({
+        "gateway": state.openclaw.status(),
+        "voice": state.openclaw_voice.status(),
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenClawTestParams {
+    pub gateway_url: Option<String>,
+    pub token: Option<String>,
+    pub password: Option<String>,
+}
+
+pub async fn post_openclaw_test(
+    State(state): State<AppState>,
+    Query(q): Query<OpenClawTestParams>,
+    body: Body,
+) -> Response {
+    let mut url = q.gateway_url;
+    let mut tok = q.token;
+    let mut pw = q.password;
+    if let Some(bytes) = read_bounded_body(body, 16 * 1024).await {
+        if let Ok(b) = serde_json::from_slice::<OpenClawTestParams>(&bytes) {
+            url = b.gateway_url.or(url);
+            tok = b.token.or(tok);
+            pw = b.password.or(pw);
+        }
+    }
+    let res = state
+        .openclaw
+        .test_connection(url.as_deref(), tok.as_deref(), pw.as_deref())
+        .await;
+    Json(res).into_response()
+}
+
+pub async fn post_openclaw_reconnect(State(state): State<AppState>) -> Response {
+    state.openclaw.reconnect();
+    Json(json!({ "ok": true })).into_response()
+}
+
+pub async fn get_openclaw_sessions(State(state): State<AppState>) -> Response {
+    state.openclaw.refresh_offline_fallback().await;
+    Json(state.openclaw.list_sessions_json()).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenClawTranscriptQuery {
+    pub session_key: Option<String>,
+    pub key: Option<String>,
+    pub limit: Option<usize>,
+}
+
+pub async fn get_openclaw_session_transcript(
+    State(state): State<AppState>,
+    Query(q): Query<OpenClawTranscriptQuery>,
+) -> Response {
+    let key = q
+        .session_key
+        .or(q.key)
+        .unwrap_or_else(|| "agent:main:main".to_string());
+    match state
+        .openclaw
+        .session_transcript(&key, q.limit.unwrap_or(50))
+        .await
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenClawChatSendParams {
+    pub session_key: Option<String>,
+    pub message: Option<String>,
+    pub thinking: Option<String>,
+}
+
+pub async fn post_openclaw_chat_send(
+    State(state): State<AppState>,
+    Query(q): Query<OpenClawChatSendParams>,
+    body: Body,
+) -> Response {
+    let mut session_key = q.session_key;
+    let mut message = q.message;
+    let mut thinking = q.thinking;
+    if let Some(bytes) = read_bounded_body(body, 64 * 1024).await {
+        if let Ok(b) = serde_json::from_slice::<OpenClawChatSendParams>(&bytes) {
+            session_key = b.session_key.or(session_key);
+            message = b.message.or(message);
+            thinking = b.thinking.or(thinking);
+        }
+    }
+    let key = session_key
+        .or_else(|| state.cfg.get().open_claw.default_session_key)
+        .unwrap_or_else(|| "agent:main:main".to_string());
+    let msg = message.unwrap_or_default();
+    match state
+        .openclaw
+        .chat_send(&key, &msg, thinking.as_deref())
+        .await
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenClawChatAbortParams {
+    pub session_key: Option<String>,
+    pub run_id: Option<String>,
+}
+
+pub async fn post_openclaw_chat_abort(
+    State(state): State<AppState>,
+    Query(q): Query<OpenClawChatAbortParams>,
+    body: Body,
+) -> Response {
+    let mut session_key = q.session_key;
+    let mut run_id = q.run_id;
+    if let Some(bytes) = read_bounded_body(body, 16 * 1024).await {
+        if let Ok(b) = serde_json::from_slice::<OpenClawChatAbortParams>(&bytes) {
+            session_key = b.session_key.or(session_key);
+            run_id = b.run_id.or(run_id);
+        }
+    }
+    let key = session_key
+        .or_else(|| state.cfg.get().open_claw.default_session_key)
+        .unwrap_or_else(|| "agent:main:main".to_string());
+    match state.openclaw.chat_abort(&key, run_id.as_deref()).await {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+pub async fn get_openclaw_cron(State(state): State<AppState>) -> Response {
+    match state.openclaw.cron_list().await {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub struct OpenClawCronRunParams {
+    pub id: Option<String>,
+}
+
+pub async fn post_openclaw_cron_run(
+    State(state): State<AppState>,
+    Query(q): Query<OpenClawCronRunParams>,
+    body: Body,
+) -> Response {
+    let mut id = q.id;
+    if let Some(bytes) = read_bounded_body(body, 16 * 1024).await {
+        if let Ok(b) = serde_json::from_slice::<OpenClawCronRunParams>(&bytes) {
+            id = b.id.or(id);
+        }
+    }
+    match state.openclaw.cron_run(id.as_deref().unwrap_or("")).await {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TalkCatalogQuery {
+    pub refresh: Option<bool>,
+}
+
+pub async fn get_openclaw_talk_catalog(
+    State(state): State<AppState>,
+    Query(q): Query<TalkCatalogQuery>,
+) -> Response {
+    match state.openclaw.talk_catalog(q.refresh == Some(true)).await {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+pub async fn get_openclaw_voice_status(State(state): State<AppState>) -> Response {
+    Json(state.openclaw_voice.status()).into_response()
+}
+
+pub async fn post_openclaw_voice_start(
+    State(state): State<AppState>,
+    Query(q): Query<VoiceStartOptions>,
+    body: Body,
+) -> Response {
+    let mut opts = q;
+    if let Some(bytes) = read_bounded_body(body, 16 * 1024).await {
+        if let Ok(b) = serde_json::from_slice::<VoiceStartOptions>(&bytes) {
+            opts.mode = b.mode.or(opts.mode);
+            opts.session_key = b.session_key.or(opts.session_key);
+            opts.provider = b.provider.or(opts.provider);
+            opts.model = b.model.or(opts.model);
+            opts.voice = b.voice.or(opts.voice);
+            opts.language = b.language.or(opts.language);
+            opts.playback_target = b.playback_target.or(opts.playback_target);
+        }
+    }
+    match state.openclaw_voice.start_session(opts).await {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub struct VoiceStopParams {
+    pub disposition: Option<String>,
+}
+
+pub async fn post_openclaw_voice_stop(
+    State(state): State<AppState>,
+    Query(q): Query<VoiceStopParams>,
+) -> Response {
+    match state
+        .openclaw_voice
+        .stop_session(q.disposition.as_deref())
+        .await
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub struct VoiceReasonParams {
+    pub reason: Option<String>,
+}
+
+pub async fn post_openclaw_voice_interrupt(
+    State(state): State<AppState>,
+    Query(q): Query<VoiceReasonParams>,
+) -> Response {
+    match state.openclaw_voice.interrupt(q.reason.as_deref()).await {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceSteerParams {
+    pub text: Option<String>,
+    pub mode: Option<String>,
+}
+
+pub async fn post_openclaw_voice_steer(
+    State(state): State<AppState>,
+    Query(q): Query<VoiceSteerParams>,
+    body: Body,
+) -> Response {
+    let mut text = q.text;
+    let mut mode = q.mode;
+    if let Some(bytes) = read_bounded_body(body, 32 * 1024).await {
+        if let Ok(b) = serde_json::from_slice::<VoiceSteerParams>(&bytes) {
+            text = b.text.or(text);
+            mode = b.mode.or(mode);
+        }
+    }
+    match state
+        .openclaw_voice
+        .steer(text.as_deref().unwrap_or(""), mode.as_deref())
+        .await
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceSayParams {
+    pub text: Option<String>,
+    pub target: Option<String>,
+    pub session_key: Option<String>,
+    pub ask: Option<bool>,
+}
+
+pub async fn post_openclaw_voice_say(
+    State(state): State<AppState>,
+    Query(q): Query<VoiceSayParams>,
+    body: Body,
+) -> Response {
+    let mut text = q.text;
+    let mut target = q.target;
+    let mut session_key = q.session_key;
+    let mut ask = q.ask;
+    if let Some(bytes) = read_bounded_body(body, 32 * 1024).await {
+        if let Ok(b) = serde_json::from_slice::<VoiceSayParams>(&bytes) {
+            text = b.text.or(text);
+            target = b.target.or(target);
+            session_key = b.session_key.or(session_key);
+            ask = b.ask.or(ask);
+        }
+    }
+    let msg = text.unwrap_or_default();
+    let res = if ask == Some(true) {
+        state
+            .openclaw_voice
+            .send_utterance_to(session_key.as_deref(), &msg, true)
+            .await
+    } else {
+        state
+            .openclaw_voice
+            .speak_text(&msg, target.as_deref())
+            .await
+    };
+    match res {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct VoiceMuteQuery {
+    pub muted: Option<bool>,
+}
+
+pub async fn post_openclaw_voice_mute(
+    State(state): State<AppState>,
+    Query(q): Query<VoiceMuteQuery>,
+) -> Response {
+    let cur_muted = state.openclaw_voice.status()["muted"]
+        .as_bool()
+        .unwrap_or(false);
+    let next = q.muted.unwrap_or(!cur_muted);
+    Json(state.openclaw_voice.set_muted(next)).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct VoiceTargetQuery {
+    pub target: Option<String>,
+}
+
+pub async fn post_openclaw_voice_target(
+    State(state): State<AppState>,
+    Query(q): Query<VoiceTargetQuery>,
+) -> Response {
+    match state
+        .openclaw_voice
+        .set_playback_target(q.target.as_deref().unwrap_or(""))
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+pub async fn ws_openclaw_voice(State(state): State<AppState>, ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(move |socket| handle_openclaw_voice_socket(socket, state))
+}
+
+async fn handle_openclaw_voice_socket(socket: WebSocket, state: AppState) {
+    let (mut sink, mut stream) = socket.split();
+    let init_frame = json!({
+        "type": "voice.status",
+        "status": state.openclaw_voice.status(),
+    })
+    .to_string();
+    if sink.send(Message::Text(init_frame.into())).await.is_err() {
+        return;
+    }
+
+    let mut out_rx = state.openclaw_voice.subscribe_ws();
+    let writer = tokio::spawn(async move {
+        loop {
+            match out_rx.recv().await {
+                Ok(VoiceWsOut::Json(txt)) => {
+                    if sink.send(Message::Text(txt.into())).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(VoiceWsOut::AudioPcm24k(pcm)) => {
+                    if sink.send(Message::Binary(pcm.into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+    });
+
+    while let Some(Ok(msg)) = stream.next().await {
+        match msg {
+            Message::Binary(pcm) => {
+                let _ = state.openclaw_voice.push_pcm16_audio(&pcm);
+            }
+            Message::Text(txt) => {
+                let Ok(doc) = serde_json::from_str::<Value>(&txt) else {
+                    continue;
+                };
+                match doc.get("type").and_then(|v| v.as_str()) {
+                    Some("start") => {
+                        let opts: VoiceStartOptions =
+                            serde_json::from_value(doc.clone()).unwrap_or_default();
+                        if let Err(e) = state.openclaw_voice.start_session(opts).await {
+                            state
+                                .openclaw_voice
+                                .broadcast_state_event("voice.error", Some(json!({ "error": e })));
+                        }
+                    }
+                    Some("stop") => {
+                        let disp = doc.get("disposition").and_then(|v| v.as_str());
+                        let _ = state.openclaw_voice.stop_session(disp).await;
+                    }
+                    Some("interrupt") => {
+                        let reason = doc.get("reason").and_then(|v| v.as_str());
+                        let _ = state.openclaw_voice.interrupt(reason).await;
+                    }
+                    Some("steer") => {
+                        if let Some(t) = doc.get("text").and_then(|v| v.as_str()) {
+                            let mode = doc.get("mode").and_then(|v| v.as_str());
+                            let _ = state.openclaw_voice.steer(t, mode).await;
+                        }
+                    }
+                    Some("say") => {
+                        if let Some(t) = doc.get("text").and_then(|v| v.as_str()) {
+                            let ask = doc.get("ask").and_then(|v| v.as_bool()) == Some(true);
+                            let sk = doc.get("sessionKey").and_then(|v| v.as_str());
+                            let target = doc.get("target").and_then(|v| v.as_str());
+                            if ask {
+                                let _ = state
+                                    .openclaw_voice
+                                    .send_utterance_to(sk, t, true)
+                                    .await;
+                            } else {
+                                let _ = state.openclaw_voice.speak_text(t, target).await;
+                            }
+                        }
+                    }
+                    Some("mute") => {
+                        if let Some(m) = doc.get("muted").and_then(|v| v.as_bool()) {
+                            state.openclaw_voice.set_muted(m);
+                        }
+                    }
+                    Some("target") => {
+                        if let Some(t) = doc.get("playbackTarget").and_then(|v| v.as_str()) {
+                            let _ = state.openclaw_voice.set_playback_target(t);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+
+    writer.abort();
+}
+
+pub async fn post_hook_openclaw_event(State(state): State<AppState>, body: Body) -> Response {
+    let Some(input) = read_hook_json(body).await else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    Json(state.openclaw.handle_hook_event(&input)).into_response()
 }

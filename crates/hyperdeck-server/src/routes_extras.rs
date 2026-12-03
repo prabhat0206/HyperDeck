@@ -1,5 +1,6 @@
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::ws::{Message, WebSocket};
+use axum::extract::{Path, Query, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -852,6 +853,82 @@ pub async fn post_phone_mic_mute(
     Json(json!({ "muted": muted })).into_response()
 }
 
-pub async fn post_phone_mic_setup() -> Response {
-    Json(json!({ "ok": false, "message": "The phone mic needs Windows." })).into_response()
+pub async fn post_phone_mic_setup(State(state): State<AppState>) -> Response {
+    let res = state.phone_mic.setup();
+    state.state_signal.poke();
+    Json(res).into_response()
+}
+
+pub async fn ws_phone_mic(State(state): State<AppState>, ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(move |socket| handle_phone_mic_socket(socket, state))
+}
+
+struct PhoneMicWsGuard(std::sync::Arc<hyperdeck_extras::console::PhoneMic>);
+impl Drop for PhoneMicWsGuard {
+    fn drop(&mut self) {
+        self.0.on_ws_disconnected();
+    }
+}
+
+async fn handle_phone_mic_socket(mut socket: WebSocket, state: AppState) {
+    state.phone_mic.on_ws_connected();
+    state.state_signal.poke();
+    let _guard = PhoneMicWsGuard(state.phone_mic.clone());
+    let _ = socket
+        .send(Message::Text(
+            json!({ "type": "status", "mic": state.phone_mic.snapshot() })
+                .to_string()
+                .into(),
+        ))
+        .await;
+
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                if socket
+                    .send(Message::Text(
+                        json!({ "type": "status", "mic": state.phone_mic.snapshot() })
+                            .to_string()
+                            .into(),
+                    ))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            msg = socket.recv() => {
+                let Some(Ok(m)) = msg else { break };
+                match m {
+                    Message::Binary(bytes) => {
+                        state.phone_mic.push_pcm16(&bytes, None);
+                        if state.cfg.get().open_claw.voice.use_phone_mic_for_mac {
+                            let _ = state.openclaw_voice.push_pcm16_audio(&bytes);
+                        }
+                    }
+                    Message::Text(txt) => {
+                        if let Ok(doc) = serde_json::from_str::<serde_json::Value>(&txt) {
+                            match doc.get("type").and_then(|v| v.as_str()) {
+                                Some("config") => {
+                                    if let Some(hz) = doc.get("sampleRateHz").and_then(|v| v.as_u64()) {
+                                        state.phone_mic.set_sample_rate(hz as u32);
+                                    }
+                                }
+                                Some("mute") => {
+                                    if let Some(m) = doc.get("muted").and_then(|v| v.as_bool()) {
+                                        state.phone_mic.set_muted(m);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Message::Close(_) => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+    state.state_signal.poke();
 }

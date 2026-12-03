@@ -157,6 +157,7 @@
       // Widgets
       'w.loading': 'Loading…',
       'w.dictate.tap': 'Tap to dictate',
+      'w.dictate.tapOpenClaw': 'Tap to dictate to OpenClaw',
       'w.lyrics.title': 'Synced lyrics',
       'w.lyrics.idle': 'Nothing playing',
       'w.lyrics.loading': 'Looking for lyrics…',
@@ -168,6 +169,7 @@
       'w.lyrics.noPosition': 'This player doesn’t report the position, so the lines can’t follow the song',
       'w.dictate.listening': 'Listening…',
       'w.dictate.sent': 'Typed on the computer',
+      'w.dictate.sentOpenClaw': 'Sent to OpenClaw',
       'w.dictate.noMatch': 'Didn’t catch that. Tap to try again',
       'w.dictate.network': 'Speech recognition needs a connection (or the offline language)',
       'w.dictate.permission': 'Allow the microphone to dictate',
@@ -177,6 +179,7 @@
       'w.dictate.update': 'Update the HyperDeck app to dictate',
       'w.dictate.tooLong': 'That was too long to type at once. Dictate it in shorter parts',
       'w.dictate.controlOff': 'Turn on “Type the text on the computer” in this widget’s settings',
+      'w.dictate.controlOffOpenClaw': 'Turn on “Allow dictation from the phone” in this widget’s settings',
       'w.console.windowsOnly': 'The app console needs a Windows PC',
       'w.console.noProfile': 'No keys for the app in front.\nAdd it in Settings › General › App console',
       'w.console.controlOff': 'Turn on “Send keys to the computer” in this widget’s settings',

@@ -7,6 +7,8 @@ use axum::Json;
 use hyperdeck_core::config::Shortcut;
 use hyperdeck_core::helpers::{check_shortcut_value, ValueRateGate};
 use hyperdeck_core::traits::KillResult;
+use hyperdeck_integrations::openclaw_voice::VoiceStartOptions;
+use hyperdeck_macos::dictation::DictationTarget;
 use hyperdeck_macos::dock::MacDock;
 use hyperdeck_macos::input::{MacMouse, TrackpadHandler, TrackpadPayload};
 use hyperdeck_macos::shortcuts::hint_or_generic_error;
@@ -300,6 +302,62 @@ pub async fn post_run_shortcut(
         }
     }
 
+    if let Some(sc) = cfg.shortcuts.iter().find(|s| s.id == id) {
+        if sc.cmd == "builtin:phone-mic" {
+            let arg = sc.args.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+            match arg.as_str() {
+                "mute" => state.phone_mic.set_muted(true),
+                "unmute" => state.phone_mic.set_muted(false),
+                _ => {
+                    state.phone_mic.toggle();
+                }
+            }
+            state.state_signal.poke();
+            return StatusCode::OK.into_response();
+        }
+        if sc.cmd == "builtin:openclaw-talk" {
+            let arg = sc.args.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+            let cur_state = state.openclaw_voice.status()["state"]
+                .as_str()
+                .unwrap_or("idle")
+                .to_string();
+            let res = match arg.as_str() {
+                "start" => state.openclaw_voice.start_session(VoiceStartOptions::default()).await,
+                "stop" => state.openclaw_voice.stop_session(Some("detach")).await,
+                "interrupt" => state.openclaw_voice.interrupt(Some("shortcut")).await,
+                _ => {
+                    if cur_state == "idle" || cur_state == "error" {
+                        state.openclaw_voice.start_session(VoiceStartOptions::default()).await
+                    } else if cur_state == "speaking" {
+                        state.openclaw_voice.interrupt(Some("shortcut")).await
+                    } else {
+                        state.openclaw_voice.stop_session(Some("detach")).await
+                    }
+                }
+            };
+            state.state_signal.poke();
+            return match res {
+                Ok(_) => StatusCode::OK.into_response(),
+                Err(err) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "detail": err, "status": 500 })),
+                )
+                    .into_response(),
+            };
+        }
+        if sc.cmd == "builtin:openclaw-say" {
+            let text = sc.args.as_deref().unwrap_or("").trim();
+            return match state.openclaw_voice.speak_text(text, None).await {
+                Ok(_) => StatusCode::OK.into_response(),
+                Err(err) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "detail": err, "status": 500 })),
+                )
+                    .into_response(),
+            };
+        }
+    }
+
     let runner = state.shortcuts.clone();
     let push = state.push.clone();
     let audio = state.audio.clone();
@@ -438,17 +496,52 @@ pub async fn post_dictate(
         .or_else(|| headers.get("x-hyperdeck-device"))
         .or_else(|| headers.get("x-deskbox-device"))
         .and_then(|v| v.to_str().ok());
-    let (status, err) = state
+    let prep = match state
         .dictation
-        .type_async(dev, q.widget.as_deref(), q.text.as_deref())
-        .await;
-    match err {
-        None => Json(serde_json::json!({ "ok": true })).into_response(),
-        Some(msg) => (
-            StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            Json(serde_json::json!({ "error": msg })),
-        )
-            .into_response(),
+        .prepare(dev, q.widget.as_deref(), q.text.as_deref())
+    {
+        Ok(p) => p,
+        Err((st, msg)) => {
+            return (
+                StatusCode::from_u16(st).unwrap_or(StatusCode::BAD_REQUEST),
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+
+    match prep.target {
+        DictationTarget::OpenClaw {
+            session_key,
+            speak_reply,
+        } => {
+            match state
+                .openclaw_voice
+                .send_utterance_to(session_key.as_deref(), &prep.text, speak_reply)
+                .await
+            {
+                Ok(res) => Json(serde_json::json!({ "ok": true, "openclaw": res })).into_response(),
+                Err(msg) => (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({ "error": msg })),
+                )
+                    .into_response(),
+            }
+        }
+        DictationTarget::Type => {
+            let (status, err) = state
+                .dictation
+                .type_text_async(dev, q.widget.as_deref(), prep.text, prep.press_enter)
+                .await;
+            match err {
+                None => Json(serde_json::json!({ "ok": true })).into_response(),
+                Some(msg) => (
+                    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    Json(serde_json::json!({ "error": msg })),
+                )
+                    .into_response(),
+            }
+        }
     }
 }
 

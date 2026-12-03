@@ -11,19 +11,26 @@ anyhow.workspace = true
 base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+futures-util.workspace = true
 libc.workspace = true
 hyperdeck-core = { path = "../hyperdeck-core" }
 rand.workspace = true
 regex.workspace = true
 reqwest.workspace = true
+ring.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
+webpki-roots.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 hyperdeck-macos = { path = "../hyperdeck-macos" }

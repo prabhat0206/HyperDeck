@@ -26,28 +26,75 @@ impl MobileEventSink for AndroidSink {
     fn on_bridge_event(&self, event: &str, data: &str) {
         call_kotlin_two_strings(&self.jvm, &self.native_cls, "onNativeBridgeEvent", event, data);
     }
+
+    fn on_voice_event(&self, json: &str) {
+        call_kotlin_one_string(&self.jvm, &self.native_cls, "onNativeVoiceEvent", json);
+    }
+
+    fn on_voice_audio(&self, pcm: &[u8]) {
+        call_kotlin_byte_array(&self.jvm, &self.native_cls, "onNativeVoiceAudio", pcm);
+    }
 }
 
 fn call_kotlin_two_strings(jvm: &JavaVM, cls: &GlobalRef, method: &str, a: &str, b: &str) {
     let Ok(mut env) = jvm.attach_current_thread() else {
         return;
     };
-    let Ok(ja) = env.new_string(a) else {
+    let _ = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+        let ja = env.new_string(a)?;
+        let jb = env.new_string(b)?;
+        let class_obj: &JClass = cls.as_obj().into();
+        let _ = env.call_static_method(
+            class_obj,
+            method,
+            "(Ljava/lang/String;Ljava/lang/String;)V",
+            &[JValue::Object(&ja), JValue::Object(&jb)],
+        );
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        Ok(())
+    });
+}
+
+fn call_kotlin_one_string(jvm: &JavaVM, cls: &GlobalRef, method: &str, a: &str) {
+    let Ok(mut env) = jvm.attach_current_thread() else {
         return;
     };
-    let Ok(jb) = env.new_string(b) else {
+    let _ = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+        let ja = env.new_string(a)?;
+        let class_obj: &JClass = cls.as_obj().into();
+        let _ = env.call_static_method(
+            class_obj,
+            method,
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&ja)],
+        );
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        Ok(())
+    });
+}
+
+fn call_kotlin_byte_array(jvm: &JavaVM, cls: &GlobalRef, method: &str, bytes: &[u8]) {
+    let Ok(mut env) = jvm.attach_current_thread() else {
         return;
     };
-    let class_obj: &JClass = cls.as_obj().into();
-    let _ = env.call_static_method(
-        class_obj,
-        method,
-        "(Ljava/lang/String;Ljava/lang/String;)V",
-        &[JValue::Object(&ja), JValue::Object(&jb)],
-    );
-    if env.exception_check().unwrap_or(false) {
-        let _ = env.exception_clear();
-    }
+    let _ = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+        let jarr = env.byte_array_from_slice(bytes)?;
+        let class_obj: &JClass = cls.as_obj().into();
+        let _ = env.call_static_method(
+            class_obj,
+            method,
+            "([B)V",
+            &[JValue::Object(&jarr)],
+        );
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        Ok(())
+    });
 }
 
 fn get_str(env: &mut JNIEnv, s: &JString) -> String {
@@ -444,5 +491,101 @@ pub extern "system" fn Java_com_prabhat_hyperdeck_plugin_HyperDeckNative_nativeS
             apps,
             b("phoneMediaEnabled"),
         );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_prabhat_hyperdeck_plugin_HyperDeckNative_nativeVoiceStart(
+    mut env: JNIEnv,
+    _thiz: JObject,
+    options_json: JString,
+) -> jboolean {
+    let opts = get_str(&mut env, &options_json);
+    if link_opt().is_some_and(|l| l.start_voice(&opts)) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_prabhat_hyperdeck_plugin_HyperDeckNative_nativeVoiceStop(
+    mut env: JNIEnv,
+    _thiz: JObject,
+    disposition: JString,
+) -> jboolean {
+    let disp = get_str(&mut env, &disposition);
+    if link_opt().is_some_and(|l| l.stop_voice(&disp)) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_prabhat_hyperdeck_plugin_HyperDeckNative_nativeVoiceCommand(
+    mut env: JNIEnv,
+    _thiz: JObject,
+    cmd_json: JString,
+) -> jboolean {
+    let cmd = get_str(&mut env, &cmd_json);
+    if link_opt().is_some_and(|l| l.send_voice_command(&cmd)) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_prabhat_hyperdeck_plugin_HyperDeckNative_nativeVoiceSendPcm(
+    env: JNIEnv,
+    _thiz: JObject,
+    pcm: JByteArray,
+) {
+    if pcm.is_null() {
+        return;
+    }
+    if let (Some(l), Ok(bytes)) = (link_opt(), env.convert_byte_array(&pcm)) {
+        l.send_voice_pcm(&bytes);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_prabhat_hyperdeck_plugin_HyperDeckNative_nativePhoneMicStart(
+    _env: JNIEnv,
+    _thiz: JObject,
+    sample_rate_hz: jint,
+) -> jboolean {
+    let hz = u32::try_from(sample_rate_hz).unwrap_or(24_000);
+    if link_opt().is_some_and(|l| l.start_phone_mic(hz)) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_prabhat_hyperdeck_plugin_HyperDeckNative_nativePhoneMicStop(
+    _env: JNIEnv,
+    _thiz: JObject,
+) -> jboolean {
+    if link_opt().is_some_and(|l| l.stop_phone_mic()) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_prabhat_hyperdeck_plugin_HyperDeckNative_nativePhoneMicSendPcm(
+    env: JNIEnv,
+    _thiz: JObject,
+    pcm: JByteArray,
+) {
+    if pcm.is_null() {
+        return;
+    }
+    if let (Some(l), Ok(bytes)) = (link_opt(), env.convert_byte_array(&pcm)) {
+        l.send_phone_mic_pcm(&bytes);
     }
 }

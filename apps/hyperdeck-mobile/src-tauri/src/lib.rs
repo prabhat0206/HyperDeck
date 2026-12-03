@@ -4,6 +4,7 @@ pub mod stream;
 pub mod tls;
 pub mod trackpad;
 pub mod transport;
+pub mod voice;
 pub mod wol;
 
 #[cfg(target_os = "android")]

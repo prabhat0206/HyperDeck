@@ -1,9 +1,10 @@
-import { $, API, D, LEVEL_COLOR, alarmWake, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, agentClock, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, gotoPageRef } from '../main.js';
+import { $, API, D, LEVEL_COLOR, alarmWake, phoneMediaArt, phoneMediaControl, phoneAudio, phoneMute, phoneVolume, setMediaChoice, swapOn, swapPhone, LOCALE, mediaHtml, METRICS, PANEL_HEADERS, PREVIEW, Q_STYLE, S_ORDER, agentClock, ago, api, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, keyButton, setKeyFace, labelled, levelOf, loadWork, media, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushView, quotaProviders, quotaWanted, r1, registerProcessesSorter, renderStatus, ringSvg, setArtColor, configMark, configReadSince, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, store, t, tick, toast, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, gotoPageRef } from '../main.js';
 import { W } from '../registry.js';
 import { weekStartDay } from './time.js';
 import { invalidateDeckState } from './controls.js';
 import { parseWidgets } from './stack.js';
 import { every } from './helpers.js';
+import { startVoiceSession } from './voice.js';
 
 function bindProcessLink(box, sortTarget) {
   if (!hasProcessesPage()) return;
@@ -684,8 +685,8 @@ W.sessions = {
     const tokens = (n) => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
     const statusText = (s) => s.status === 'busy' ? t('sess.working') : s.status === 'waiting' ? t('sess.waiting') : s.status === 'shell' ? t('sess.shell') : s.status === 'completed' ? t('sess.completed') : s.status === 'failed' ? t('sess.failed') : s.status === 'stopped' ? t('sess.stopped') : s.status === 'unknown' ? tp('unknown') : s.outcome === 'completed' ? t('sess.completed') : s.outcome === 'failed' ? t('sess.failed') : s.outcome === 'aborted' ? t('sess.aborted') : t('sess.idle');
     // The tool each session comes from: one glyph in the list, a glyph and a name in the details panel.
-    const toolIcon = (tool) => tool === 'claude' ? '✳' : tool === 'codex' ? '◎' : tool === 'cursor' ? '◆' : tool === 'opencode' ? '◈' : tool === 'antigravity' ? Q_STYLE.antigravity.logo : tool === 'grok' ? Q_STYLE.grok.logo : tool === 'workbuddy' ? '❖' : tool === 'pi' ? 'π' : tool === 'gentle-shell' ? '❯' : tool === 'warp' ? '⚡' : '◎';
-    const toolTitle = (tool) => tool === 'claude' ? 'Claude Code' : tool === 'codex' ? 'Codex' : tool === 'cursor' ? 'Cursor' : tool === 'opencode' ? 'OpenCode' : tool === 'antigravity' ? 'Antigravity' : tool === 'grok' ? 'Grok' : tool === 'workbuddy' ? 'WorkBuddy' : tool === 'pi' ? 'Pi' : tool === 'gentle-shell' ? 'Gentle Shell' : tool === 'warp' ? 'Warp' : 'Codex';
+    const toolIcon = (tool) => tool === 'claude' ? '✳' : tool === 'codex' ? '◎' : tool === 'cursor' ? '◆' : tool === 'opencode' ? '◈' : tool === 'antigravity' ? Q_STYLE.antigravity.logo : tool === 'grok' ? Q_STYLE.grok.logo : tool === 'workbuddy' ? '❖' : tool === 'pi' ? 'π' : tool === 'gentle-shell' ? '❯' : tool === 'warp' ? '⚡' : tool === 'openclaw' ? '🦞' : '◎';
+    const toolTitle = (tool) => tool === 'claude' ? 'Claude Code' : tool === 'codex' ? 'Codex' : tool === 'cursor' ? 'Cursor' : tool === 'opencode' ? 'OpenCode' : tool === 'antigravity' ? 'Antigravity' : tool === 'grok' ? 'Grok' : tool === 'workbuddy' ? 'WorkBuddy' : tool === 'pi' ? 'Pi' : tool === 'gentle-shell' ? 'Gentle Shell' : tool === 'warp' ? 'Warp' : tool === 'openclaw' ? 'OpenClaw' : 'Codex';
     const ageText = (since) => Date.now() - since < 60_000 ? 'just now' : shortDur(Date.now() - since) + ' ago';
     // A session's title is the main label and the project folder goes under it: Claude Code sends it only while
     // Settings › Claude Code › "Show session titles on the phone" is on, OpenCode only while "Show OpenCode session
@@ -802,6 +803,182 @@ W.sessions = {
       const timer = setInterval(render, 1000);
       return () => clearInterval(timer);
     };
+    const openclawSection = (panel, first, dismiss) => {
+      const box = h('div', 'session-conv session-oc');
+      panel.append(box);
+      const sessionKey = String(first.id || '').replace(/^openclaw:/, '') || 'agent:main:main';
+      const currentSession = () => (D.work?.sessions || []).find((x) => x.id === first.id) || first;
+      const isBusy = () => {
+        const st = currentSession().status;
+        return st === 'busy' || st === 'shell';
+      };
+      const ocReq = async (path, params, method = 'GET', timeout = 8000) => {
+        const sp = new URLSearchParams();
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v !== undefined && v !== null && String(v) !== '') sp.set(k, String(v));
+        }
+        const qs = sp.toString();
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), timeout);
+        try {
+          const r = await fetch(`${API}${path}${qs ? `?${qs}` : ''}`, {
+            method,
+            cache: 'no-store',
+            signal: ctl.signal,
+            headers: { ...PANEL_HEADERS, 'X-PhoneBox-Timeout': String(timeout) },
+          });
+          const data = await r.json().catch(() => null);
+          if (!r.ok) throw new Error(data?.error || data?.message || `HTTP ${r.status}`);
+          return data;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const voiceBtn = h('button', 'oc-act-btn voice', icon('mic', 'm'), tp('Voice Talk'));
+      voiceBtn.type = 'button';
+      const abortBtn = h('button', 'oc-act-btn abort', icon('square', 'm'), tp('Abort'));
+      abortBtn.type = 'button';
+      abortBtn.hidden = !isBusy();
+      const actions = h('div', 'session-oc-actions', voiceBtn, abortBtn);
+
+      const input = h('input', 'session-oc-input');
+      input.type = 'text';
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      input.enterKeyhint = 'send';
+      input.placeholder = tp('Prompt or steer OpenClaw…');
+      const sendBtn = h('button', 'oc-act-btn send', icon('send', 'm'), tp('Send'));
+      sendBtn.type = 'submit';
+      const compose = h('form', 'session-oc-compose', input, sendBtn);
+
+      const convBody = h('div', 'oc-conv-body', h('p', 'session-note', t('w.loading')));
+      box.append(actions, compose, convBody);
+
+      let data = null, expanded = false, gone = false, asked = 0, applied = 0, lastSig = '';
+      const renderTranscript = () => {
+        const sig = JSON.stringify([data, expanded, cfg.openclaw?.shareConversation]);
+        if (sig === lastSig) return;
+        lastSig = sig;
+        const prevList = convBody.querySelector('.conv-list');
+        const atEnd = !prevList || prevList.scrollHeight - prevList.scrollTop - prevList.clientHeight < 24;
+        const top = prevList && !atEnd ? prevList.scrollTop : null;
+
+        if (data?.allowed === false || (cfg.openclaw && cfg.openclaw.shareConversation === false && !data?.allowed)) {
+          convBody.replaceChildren(h('p', 'session-note', data?.reason || tp('Turn on “Show OpenClaw transcripts on the phone” in Settings › OpenClaw.')));
+          return;
+        }
+        if (!data) {
+          convBody.replaceChildren(h('p', 'session-note', t('w.loading')));
+          return;
+        }
+        const messages = Array.isArray(data.messages) ? data.messages : [];
+        if (!messages.length) {
+          convBody.replaceChildren(h('p', 'session-note', tp('No messages yet.')));
+          return;
+        }
+        const shown = expanded ? messages : messages.slice(-8);
+        const list = h('div', 'conv-list', shown.map((m) => {
+          const role = m.role || 'assistant';
+          const who = role === 'user' ? tp('You') : role === 'tool' ? tp('Tool') : role === 'system' ? tp('System') : 'OpenClaw';
+          const msgEl = h('div', `conv-msg ${role}`,
+            h('span', 'conv-who', who + (m.streaming ? ' · ●' : '')),
+            h('div', 'conv-text', m.text || ''));
+          msgEl.querySelector('.conv-text').dir = 'auto';
+          return msgEl;
+        }));
+        const kids = [h('div', 'conv-h', expanded ? tp('Transcript') : tp('Recent messages')), list];
+        if (messages.length > 8) {
+          const toggle = h('button', 'conv-toggle', expanded ? tp('Show fewer messages') : tpv('Show all ({n})', { n: messages.length }));
+          toggle.type = 'button';
+          toggle.addEventListener('click', () => { haptic(); expanded = !expanded; renderTranscript(); });
+          kids.push(toggle);
+        }
+        convBody.replaceChildren(...kids);
+        list.scrollTop = top ?? list.scrollHeight;
+      };
+
+      const load = async () => {
+        const mine = ++asked;
+        try {
+          const d = await ocReq('/openclaw/sessions/transcript', { sessionKey, limit: 50 }, 'GET', 6000);
+          if (gone || mine < applied) return;
+          applied = mine;
+          data = d;
+          renderTranscript();
+        } catch (e) {
+          if (!gone && !data) {
+            if (cfg.openclaw?.shareConversation === false) {
+              data = { allowed: false, messages: [] };
+              renderTranscript();
+            } else {
+              convBody.replaceChildren(h('p', 'session-note', e?.message || tp('Could not read the conversation.')));
+            }
+          }
+        }
+      };
+
+      voiceBtn.addEventListener('click', async () => {
+        haptic();
+        voiceBtn.disabled = true;
+        try {
+          await startVoiceSession({ sessionKey, jump: true, onJump: dismiss });
+        } finally {
+          if (!gone) voiceBtn.disabled = false;
+        }
+      });
+
+      abortBtn.addEventListener('click', async () => {
+        haptic();
+        abortBtn.disabled = true;
+        try {
+          await ocReq('/openclaw/chat/abort', { sessionKey }, 'POST', 8000);
+          toast(tp('Aborted OpenClaw turn'), 'ok');
+          loadWork();
+          load();
+        } catch (e) {
+          toast(e?.message || tp('Could not abort'), 'err');
+        } finally {
+          if (!gone) {
+            abortBtn.disabled = false;
+            abortBtn.hidden = !isBusy();
+          }
+        }
+      });
+
+      compose.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const msg = input.value.trim();
+        if (!msg) return;
+        haptic();
+        input.disabled = sendBtn.disabled = true;
+        try {
+          await ocReq('/openclaw/chat/send', { sessionKey, message: msg }, 'POST', 12_000);
+          input.value = '';
+          toast(tp('Sent to OpenClaw'), 'ok');
+          loadWork();
+          load();
+        } catch (err) {
+          toast(err?.message || tp('Could not send message'), 'err');
+        } finally {
+          if (!gone) {
+            input.disabled = sendBtn.disabled = false;
+            input.focus();
+          }
+        }
+      });
+
+      load();
+      const pollTimer = setInterval(load, 3000);
+      const statusTimer = setInterval(() => {
+        if (!gone) abortBtn.hidden = !isBusy();
+      }, 1000);
+      return () => {
+        gone = true;
+        clearInterval(pollTimer);
+        clearInterval(statusTimer);
+      };
+    };
     const openDetails = (s) => {
       haptic();
       const backdrop = h('div', 'session-backdrop');
@@ -839,6 +1016,7 @@ W.sessions = {
       if (s.tool === 'codex' || s.tool === 'grok' || s.tool === 'warp' || (s.tool === 'antigravity' && s.totalTokens != null) || ((s.tool === 'pi' || s.tool === 'gentle-shell') && s.totalTokens != null)) panel.append(h('p', 'session-note', tp('Token totals are for this local session, not your account allowance.')));
       if (s.tool === 'workbuddy') stopConversation = workbuddyCheck(panel, s);
       if (s.tool === 'claude') stopConversation = conversationSection(panel, s);
+      if (s.tool === 'openclaw') stopConversation = openclawSection(panel, s, dismiss);
       backdrop.append(panel);
       document.body.append(backdrop);
       close.focus();

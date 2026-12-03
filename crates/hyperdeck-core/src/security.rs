@@ -731,6 +731,18 @@ pub fn allowed_over_lan(path: &str) -> bool {
         || path_starts_with_segment(path, "/api/phone/battery")
         || path_starts_with_segment(path, "/api/stream")
         || path_starts_with_segment(path, "/api/trackpad")
+        || path == "/api/openclaw/status"
+        || path == "/api/openclaw/sessions"
+        || path == "/api/openclaw/sessions/transcript"
+        || path == "/api/openclaw/chat/send"
+        || path == "/api/openclaw/chat/abort"
+        || path == "/api/openclaw/cron"
+        || path == "/api/openclaw/cron/run"
+        || path == "/api/openclaw/talk/catalog"
+        || path_starts_with_segment(path, "/api/openclaw/voice")
+        || path == "/api/phone-mic"
+        || path == "/api/phone-mic/mute"
+        || path == "/api/phone-mic/ws"
         || path == "/api/pair/claim"
         || path == "/api/wake/macs"
         || path == "/api/bridge/clipboard"

@@ -561,6 +561,7 @@ pub struct SessionMonitor {
     http: reqwest::Client,
     pub_state: RwLock<PublishedSessions>,
     caches: Arc<Mutex<SessionCaches>>,
+    openclaw: Mutex<Option<Arc<crate::openclaw::OpenClawClient>>>,
     shutdown: Arc<Notify>,
 }
 
@@ -576,8 +577,13 @@ impl SessionMonitor {
             http,
             pub_state: RwLock::new(PublishedSessions::default()),
             caches: Arc::new(Mutex::new(SessionCaches::default())),
+            openclaw: Mutex::new(None),
             shutdown: Arc::new(Notify::new()),
         })
+    }
+
+    pub fn set_openclaw(&self, client: Arc<crate::openclaw::OpenClawClient>) {
+        *self.openclaw.lock().unwrap() = Some(client);
     }
 
     pub fn stop(&self) {
@@ -608,13 +614,17 @@ impl SessionMonitor {
         if !cfg.warp.sessions {
             all.retain(|s| s.tool != "warp");
         }
+        if !cfg.open_claw.enabled || !cfg.open_claw.sessions {
+            all.retain(|s| s.tool != "openclaw");
+        }
         let claude = cfg.claude.share_session_titles;
         let opencode = cfg.open_code.share_session_titles;
         let antigravity = cfg.antigravity.share_session_titles;
         let pi = cfg.pi.share_session_titles;
         let gentle_shell = cfg.gentle_shell.share_session_titles;
         let warp = cfg.warp.share_session_titles;
-        if claude && opencode && antigravity && pi && gentle_shell && warp {
+        let openclaw = cfg.open_claw.share_session_titles;
+        if claude && opencode && antigravity && pi && gentle_shell && warp && openclaw {
             return all;
         }
         for s in &mut all {
@@ -631,6 +641,7 @@ impl SessionMonitor {
                     "pi" if !pi => s.title = None,
                     "gentle-shell" if !gentle_shell => s.title = None,
                     "warp" if !warp => s.title = None,
+                    "openclaw" if !openclaw => s.title = None,
                     _ => {}
                 }
             }
@@ -704,6 +715,13 @@ impl SessionMonitor {
             list.extend(self.read_warp(&warp_cfg).await);
         } else {
             self.clear_warp_cache();
+        }
+        if cfg.open_claw.enabled && cfg.open_claw.sessions {
+            let oc_opt = self.openclaw.lock().unwrap().clone();
+            if let Some(oc) = oc_opt {
+                oc.refresh_offline_fallback().await;
+                list.extend(oc.sessions_snapshot());
+            }
         }
 
         let claude_ids: Vec<String> = list

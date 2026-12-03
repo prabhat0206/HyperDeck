@@ -23,6 +23,7 @@ class HyperDeckJsBridge(
     private val sensors: SensorMonitor,
     private val dictation: DictationController,
     private val media: PhoneMediaMonitor,
+    private val voice: VoiceTalkController,
     private val openBridgeFn: () -> Unit,
     private val openConnectionFn: () -> Unit
 ) {
@@ -235,4 +236,48 @@ class HyperDeckJsBridge(
         val uri = Uri.parse("https://github.com/${repo.trim()}/pull/$number")
         activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
     }
+
+    @JavascriptInterface
+    fun voiceAvailable(key: String?): Boolean =
+        if (!authorized(key)) false else voice.available()
+
+    @JavascriptInterface
+    fun voiceStart(key: String?): Boolean =
+        voiceStart(key, "{}")
+
+    @JavascriptInterface
+    fun voiceStart(key: String?, optionsJson: String?): Boolean =
+        if (!authorized(key)) false else voice.startVoice(optionsJson ?: "{}")
+
+    @JavascriptInterface
+    fun voiceStop(key: String?): Boolean =
+        voiceStop(key, "detach")
+
+    @JavascriptInterface
+    fun voiceStop(key: String?, disposition: String?): Boolean =
+        if (!authorized(key)) false else voice.stopVoice(disposition ?: "detach")
+
+    @JavascriptInterface
+    fun voiceCommand(key: String?, cmdJson: String?): Boolean =
+        if (!authorized(key) || cmdJson.isNullOrBlank()) false else voice.sendCommand(cmdJson)
+
+    @JavascriptInterface
+    fun voiceState(key: String?): String =
+        if (!authorized(key)) "{}" else voice.stateJson()
+
+    @JavascriptInterface
+    fun voiceDevices(key: String?): String =
+        if (!authorized(key)) "{}" else voice.devicesJson()
+
+    @JavascriptInterface
+    fun phoneMicStart(key: String?): Boolean =
+        phoneMicStart(key, VoiceTalkController.DEFAULT_SAMPLE_RATE)
+
+    @JavascriptInterface
+    fun phoneMicStart(key: String?, sampleRateHz: Int): Boolean =
+        if (!authorized(key)) false else voice.startPhoneMic(sampleRateHz)
+
+    @JavascriptInterface
+    fun phoneMicStop(key: String?): Boolean =
+        if (!authorized(key)) false else voice.stopPhoneMic()
 }

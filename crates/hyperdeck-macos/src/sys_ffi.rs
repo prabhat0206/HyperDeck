@@ -84,6 +84,46 @@ pub struct AudioObjectPropertyAddress {
     pub element: u32,
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default)]
+pub struct AudioStreamBasicDescription {
+    pub m_sample_rate: f64,
+    pub m_format_id: u32,
+    pub m_format_flags: u32,
+    pub m_bytes_per_packet: u32,
+    pub m_frames_per_packet: u32,
+    pub m_bytes_per_frame: u32,
+    pub m_channels_per_frame: u32,
+    pub m_bits_per_channel: u32,
+    pub m_reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct AudioBuffer {
+    pub m_number_channels: u32,
+    pub m_data_byte_size: u32,
+    pub m_data: *mut c_void,
+}
+
+#[repr(C)]
+pub struct AudioBufferList {
+    pub m_number_buffers: u32,
+    pub m_buffers: [AudioBuffer; 1],
+}
+
+pub type AudioDeviceIOProcID = *mut c_void;
+
+pub type AudioDeviceIOProc = extern "C" fn(
+    in_device: u32,
+    in_now: *const c_void,
+    in_input_data: *const AudioBufferList,
+    in_input_time: *const c_void,
+    out_output_data: *mut AudioBufferList,
+    in_output_time: *const c_void,
+    in_client_data: *mut c_void,
+) -> i32;
+
 pub type AudioObjectPropertyListenerProc = extern "C" fn(
     object_id: u32,
     num_addresses: u32,
@@ -252,6 +292,15 @@ unsafe extern "C" {
         listener: AudioObjectPropertyListenerProc,
         client_data: *mut c_void,
     ) -> i32;
+    pub fn AudioDeviceCreateIOProcID(
+        in_device: u32,
+        in_proc: AudioDeviceIOProc,
+        in_client_data: *mut c_void,
+        out_io_proc_id: *mut AudioDeviceIOProcID,
+    ) -> i32;
+    pub fn AudioDeviceDestroyIOProcID(in_device: u32, in_proc_id: AudioDeviceIOProcID) -> i32;
+    pub fn AudioDeviceStart(in_device: u32, in_proc_id: AudioDeviceIOProcID) -> i32;
+    pub fn AudioDeviceStop(in_device: u32, in_proc_id: AudioDeviceIOProcID) -> i32;
 
     // CoreMediaIO
     pub fn CMIOObjectGetPropertyDataSize(

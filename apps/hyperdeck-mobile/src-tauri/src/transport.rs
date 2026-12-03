@@ -13,11 +13,14 @@ use crate::pairing::{
     claim_pair_link, format_url_host, parse_pair_link, pc_id_for, PairClaimResponse,
 };
 use crate::tls::pinned_tls_config;
+use crate::voice::VoiceManager;
 use crate::wol;
 
 pub trait MobileEventSink: Send + Sync + 'static {
     fn on_stream_event(&self, event: &str, data: &str);
     fn on_bridge_event(&self, event: &str, data: &str);
+    fn on_voice_event(&self, json: &str);
+    fn on_voice_audio(&self, pcm: &[u8]);
 }
 
 #[derive(Clone)]
@@ -52,6 +55,7 @@ pub struct AgentLink {
     stream_wake: Arc<Notify>,
     bridge_wake: Arc<Notify>,
     trackpad_tx: RwLock<Option<mpsc::Sender<Value>>>,
+    voice: Arc<VoiceManager>,
     sink: RwLock<Option<Arc<dyn MobileEventSink>>>,
 }
 
@@ -113,6 +117,7 @@ impl AgentLink {
             stream_wake: Arc::new(Notify::new()),
             bridge_wake: Arc::new(Notify::new()),
             trackpad_tx: RwLock::new(None),
+            voice: Arc::new(VoiceManager::new()),
             sink: RwLock::new(None),
         });
 
@@ -134,6 +139,16 @@ impl AgentLink {
             crate::trackpad::run_trackpad_loop(l3, tp_rx).await;
         });
 
+        let l4 = link.clone();
+        link.runtime.spawn(async move {
+            crate::voice::run_voice_loop(l4).await;
+        });
+
+        let l5 = link.clone();
+        link.runtime.spawn(async move {
+            crate::voice::run_phone_mic_loop(l5).await;
+        });
+
         link
     }
 
@@ -151,6 +166,50 @@ impl AgentLink {
         if let Some(sink) = self.sink.read().unwrap().as_ref().cloned() {
             sink.on_bridge_event(event, data);
         }
+    }
+
+    pub fn emit_voice_event(&self, json: &str) {
+        if let Some(sink) = self.sink.read().unwrap().as_ref().cloned() {
+            sink.on_voice_event(json);
+        }
+    }
+
+    pub fn emit_voice_audio(&self, pcm: &[u8]) {
+        if let Some(sink) = self.sink.read().unwrap().as_ref().cloned() {
+            sink.on_voice_audio(pcm);
+        }
+    }
+
+    pub fn voice(&self) -> Arc<VoiceManager> {
+        self.voice.clone()
+    }
+
+    pub fn start_voice(&self, options_json: &str) -> bool {
+        self.voice.start_voice(self, options_json)
+    }
+
+    pub fn stop_voice(&self, disposition: &str) -> bool {
+        self.voice.stop_voice(disposition)
+    }
+
+    pub fn send_voice_command(&self, cmd_json: &str) -> bool {
+        self.voice.send_command(self, cmd_json)
+    }
+
+    pub fn send_voice_pcm(&self, pcm: &[u8]) {
+        self.voice.send_voice_pcm(pcm);
+    }
+
+    pub fn start_phone_mic(&self, sample_rate_hz: u32) -> bool {
+        self.voice.start_phone_mic(self, sample_rate_hz)
+    }
+
+    pub fn stop_phone_mic(&self) -> bool {
+        self.voice.stop_phone_mic()
+    }
+
+    pub fn send_phone_mic_pcm(&self, pcm: &[u8]) {
+        self.voice.send_phone_mic_pcm(pcm);
     }
 
     pub fn stream_wake(&self) -> Arc<Notify> {
@@ -173,6 +232,7 @@ impl AgentLink {
         let was = self.app_paused.swap(paused, Ordering::AcqRel);
         if was != paused {
             self.stream_wake.notify_waiters();
+            self.voice.notify_all();
         }
     }
 
@@ -216,6 +276,7 @@ impl AgentLink {
         }
         self.stream_wake.notify_waiters();
         self.bridge_wake.notify_waiters();
+        self.voice.notify_all();
     }
 
     pub fn set_bridge_prefs(&self, clipboard: Option<bool>, notifications: Option<bool>, all_apps: Option<bool>, allowed_apps: Option<Vec<String>>, phone_media: Option<bool>) {
@@ -319,6 +380,7 @@ impl AgentLink {
             self.transport_gen.fetch_add(1, Ordering::AcqRel);
             self.stream_wake.notify_waiters();
             self.bridge_wake.notify_waiters();
+            self.voice.notify_all();
         }
         ok
     }
@@ -342,6 +404,7 @@ impl AgentLink {
             self.transport_gen.fetch_add(1, Ordering::AcqRel);
             self.stream_wake.notify_waiters();
             self.bridge_wake.notify_waiters();
+            self.voice.notify_all();
         }
         ok
     }
@@ -373,6 +436,7 @@ impl AgentLink {
             self.transport_gen.fetch_add(1, Ordering::AcqRel);
             self.stream_wake.notify_waiters();
             self.bridge_wake.notify_waiters();
+            self.voice.notify_all();
         }
     }
 

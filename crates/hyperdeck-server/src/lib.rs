@@ -259,6 +259,87 @@ pub fn build_router(state: AppState) -> Router {
             "/api/controls/plex/playlists",
             get(routes_integrations::get_plex_playlists),
         )
+        // OpenClaw Gateway & Realtime Voice Talk routes
+        .route(
+            "/api/openclaw/status",
+            get(routes_integrations::get_openclaw_status),
+        )
+        .route(
+            "/api/openclaw/test",
+            post(routes_integrations::post_openclaw_test),
+        )
+        .route(
+            "/api/openclaw/reconnect",
+            post(routes_integrations::post_openclaw_reconnect),
+        )
+        .route(
+            "/api/openclaw/sessions",
+            get(routes_integrations::get_openclaw_sessions),
+        )
+        .route(
+            "/api/openclaw/sessions/transcript",
+            get(routes_integrations::get_openclaw_session_transcript),
+        )
+        .route(
+            "/api/openclaw/chat/send",
+            post(routes_integrations::post_openclaw_chat_send),
+        )
+        .route(
+            "/api/openclaw/chat/abort",
+            post(routes_integrations::post_openclaw_chat_abort),
+        )
+        .route(
+            "/api/openclaw/cron",
+            get(routes_integrations::get_openclaw_cron),
+        )
+        .route(
+            "/api/openclaw/cron/run",
+            post(routes_integrations::post_openclaw_cron_run),
+        )
+        .route(
+            "/api/openclaw/talk/catalog",
+            get(routes_integrations::get_openclaw_talk_catalog),
+        )
+        .route(
+            "/api/openclaw/voice/status",
+            get(routes_integrations::get_openclaw_voice_status),
+        )
+        .route(
+            "/api/openclaw/voice/start",
+            post(routes_integrations::post_openclaw_voice_start),
+        )
+        .route(
+            "/api/openclaw/voice/stop",
+            post(routes_integrations::post_openclaw_voice_stop),
+        )
+        .route(
+            "/api/openclaw/voice/interrupt",
+            post(routes_integrations::post_openclaw_voice_interrupt),
+        )
+        .route(
+            "/api/openclaw/voice/steer",
+            post(routes_integrations::post_openclaw_voice_steer),
+        )
+        .route(
+            "/api/openclaw/voice/say",
+            post(routes_integrations::post_openclaw_voice_say),
+        )
+        .route(
+            "/api/openclaw/voice/mute",
+            post(routes_integrations::post_openclaw_voice_mute),
+        )
+        .route(
+            "/api/openclaw/voice/target",
+            post(routes_integrations::post_openclaw_voice_target),
+        )
+        .route(
+            "/api/openclaw/voice/ws",
+            get(routes_integrations::ws_openclaw_voice),
+        )
+        .route(
+            "/api/hooks/openclaw/event",
+            post(routes_integrations::post_hook_openclaw_event),
+        )
         // Phase 4 Phone Bridge routes (hyperdeck-bridge)
         .route(
             "/api/bridge/clipboard",
@@ -385,6 +466,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/phone-mic/setup",
             post(routes_extras::post_phone_mic_setup),
         )
+        .route("/api/phone-mic/ws", get(routes_extras::ws_phone_mic))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             request_timing_middleware,

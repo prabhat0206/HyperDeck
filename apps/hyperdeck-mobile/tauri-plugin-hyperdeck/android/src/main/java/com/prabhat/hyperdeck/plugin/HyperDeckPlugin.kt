@@ -85,6 +85,7 @@ class HyperDeckPlugin(private val activity: Activity) : Plugin(activity) {
     private lateinit var sensors: SensorMonitor
     private lateinit var dictation: DictationController
     private lateinit var mediaMonitor: PhoneMediaMonitor
+    private lateinit var voice: VoiceTalkController
     private var webViewRef: WeakReference<WebView>? = null
 
     override fun load(webView: WebView) {
@@ -105,10 +106,19 @@ class HyperDeckPlugin(private val activity: Activity) : Plugin(activity) {
         mediaMonitor = PhoneMediaMonitor(activity) { json ->
             evalJs("window.onPhoneMedia && window.onPhoneMedia(${JSONObject.quote(json)})")
         }
+        voice = VoiceTalkController(activity) { json ->
+            evalJs("window.onOpenClawVoice && window.onOpenClawVoice(${JSONObject.quote(json)})")
+        }
 
         HyperDeckNative.streamDispatcher = { event, data ->
             if (event == "state") standby.noteAgentAlive()
             evalJs("window.onAgentStream && window.onAgentStream(${JSONObject.quote(event)}, ${JSONObject.quote(data)})")
+        }
+        HyperDeckNative.voiceEventDispatcher = { json ->
+            voice.handleServerEvent(json)
+        }
+        HyperDeckNative.voiceAudioDispatcher = { pcm ->
+            voice.enqueuePlaybackAudio(pcm)
         }
 
         val initJs = buildInitScript()
@@ -128,6 +138,7 @@ class HyperDeckPlugin(private val activity: Activity) : Plugin(activity) {
             sensors = sensors,
             dictation = dictation,
             media = mediaMonitor,
+            voice = voice,
             openBridgeFn = { activity.startActivity(Intent(activity, BridgeSettingsActivity::class.java)) },
             openConnectionFn = { activity.startActivity(Intent(activity, PairingScannerActivity::class.java)) }
         )
@@ -215,6 +226,7 @@ class HyperDeckPlugin(private val activity: Activity) : Plugin(activity) {
         if (::standby.isInitialized) standby.start()
         if (::sensors.isInitialized) sensors.start()
         if (::mediaMonitor.isInitialized) mediaMonitor.start()
+        if (::voice.isInitialized) voice.appPaused = false
         evalJs("window.onAppPause && window.onAppPause(false)")
     }
 
@@ -222,10 +234,14 @@ class HyperDeckPlugin(private val activity: Activity) : Plugin(activity) {
         HyperDeckNative.nativeSetAppPaused(true)
         if (::sensors.isInitialized) sensors.stop()
         if (::standby.isInitialized) standby.stop()
+        if (::voice.isInitialized) voice.appPaused = true
         evalJs("window.onAppPause && window.onAppPause(true)")
     }
 
     fun onActivityDestroy() {
+        HyperDeckNative.voiceEventDispatcher = null
+        HyperDeckNative.voiceAudioDispatcher = null
+        if (::voice.isInitialized) voice.destroy()
         if (::dictation.isInitialized) dictation.destroy()
         if (::mediaMonitor.isInitialized) mediaMonitor.stop()
         ioExecutor.shutdownNow()
@@ -254,6 +270,8 @@ class HyperDeckPlugin(private val activity: Activity) : Plugin(activity) {
     fun onPermissionsResult(requestCode: Int, grantResults: IntArray) {
         if (requestCode == DictationController.REQ_RECORD_AUDIO && ::dictation.isInitialized) {
             dictation.onPermissionResult(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        } else if (requestCode == VoiceTalkController.REQ_VOICE_RECORD_AUDIO && ::voice.isInitialized) {
+            voice.onPermissionResult(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         }
     }
 
