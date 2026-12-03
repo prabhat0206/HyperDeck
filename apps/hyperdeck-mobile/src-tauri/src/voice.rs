@@ -20,6 +20,8 @@ const DEFAULT_SAMPLE_RATE_HZ: u32 = 24_000;
 const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const WS_PING_INTERVAL: Duration = Duration::from_secs(25);
 const WS_DEAD_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long after sending `start` an idle status is still treated as the server's pre-start snapshot.
+const START_CONFIRM_WINDOW: Duration = Duration::from_secs(15);
 const CMD_STALE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
@@ -31,6 +33,9 @@ struct QueuedCmd {
 
 pub struct VoiceManager {
     voice_desired: AtomicBool,
+    /// When the last `start` left over the socket; cleared once the server confirms or ends a session.
+    /// While set (and fresh), an `idle` status is the server's pre-start snapshot, not a lost session.
+    start_sent_at: Mutex<Option<Instant>>,
     voice_ws_connected: AtomicBool,
     voice_wake: Arc<Notify>,
     voice_out_notify: Arc<Notify>,
@@ -57,6 +62,7 @@ impl VoiceManager {
     pub fn new() -> Self {
         Self {
             voice_desired: AtomicBool::new(false),
+            start_sent_at: Mutex::new(None),
             voice_ws_connected: AtomicBool::new(false),
             voice_wake: Arc::new(Notify::new()),
             voice_out_notify: Arc::new(Notify::new()),
@@ -247,11 +253,6 @@ impl VoiceManager {
 
     fn handle_inbound_voice_text(&self, link: &AgentLink, txt: &str) {
         if let Ok(doc) = serde_json::from_str::<Value>(txt) {
-            if let Some(status) = doc.get("status") {
-                if let Ok(s) = serde_json::to_string(status) {
-                    *self.last_voice_status.write().unwrap() = Some(s);
-                }
-            }
             let ev_type = doc.get("type").and_then(|v| v.as_str()).unwrap_or("");
             let has_pending_start = self
                 .voice_cmds
@@ -259,6 +260,53 @@ impl VoiceManager {
                 .unwrap()
                 .iter()
                 .any(|c| c.kind == "start");
+            let status_state = doc
+                .get("status")
+                .and_then(|s| s.get("state"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let start_inflight = {
+                let mut sent = self.start_sent_at.lock().unwrap();
+                if matches!(ev_type, "session.started" | "session.ready" | "session.closed" | "voice.error") {
+                    *sent = None;
+                }
+                sent.is_some_and(|t| t.elapsed() < START_CONFIRM_WINDOW)
+            };
+            let idle_status = ev_type == "voice.status" && status_state == "idle";
+            let ignore_idle_greeting = idle_status && (has_pending_start || start_inflight);
+            // An idle snapshot outside a Start means the server no longer has our session (for example
+            // it restarted under us). Surface it as a close so every layer stops showing "Listening".
+            let session_lost =
+                idle_status && !ignore_idle_greeting && self.voice_desired.load(Ordering::Acquire);
+
+            if !ignore_idle_greeting {
+                if let Some(status) = doc.get("status") {
+                    if let Ok(s) = serde_json::to_string(status) {
+                        *self.last_voice_status.write().unwrap() = Some(s);
+                    }
+                }
+            }
+
+            #[cfg(target_os = "android")]
+            if matches!(
+                ev_type,
+                "session.started" | "session.ready" | "session.closed" | "voice.error" | "transcript.done" | "output.text.done"
+            ) {
+                log::info!("voice inbound event: {} (state={})", ev_type, status_state);
+            }
+
+            if session_lost {
+                self.voice_desired.store(false, Ordering::Release);
+                #[cfg(target_os = "android")]
+                log::warn!("voice session lost on server (idle status while active)");
+                let closed = json!({
+                    "type": "session.closed",
+                    "reason": "server-idle",
+                    "status": doc.get("status").cloned().unwrap_or(Value::Null),
+                });
+                link.emit_voice_event(&closed.to_string());
+            }
+
             if !has_pending_start {
                 match ev_type {
                     "session.started" | "session.ready" => {
@@ -268,12 +316,7 @@ impl VoiceManager {
                         self.voice_desired.store(false, Ordering::Release);
                     }
                     "voice.error" => {
-                        let st = doc
-                            .get("status")
-                            .and_then(|s| s.get("state"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
-                        if st == "idle" || st == "error" || st.is_empty() {
+                        if status_state == "idle" || status_state == "error" || status_state.is_empty() {
                             self.voice_desired.store(false, Ordering::Release);
                         }
                     }
@@ -363,18 +406,26 @@ pub async fn run_voice_loop(link: Arc<AgentLink>) {
 
             match connect_ws(&link, &target, "/api/openclaw/voice/ws").await {
                 Ok(ws) => {
+                    #[cfg(target_os = "android")]
+                    log::info!("voice ws connected via {}", target.kind);
                     link.mark_target_result(&target, true);
                     connected_once = true;
                     backoff_ms = 500;
                     run_voice_socket(&link, &vm, ws, gen_at_start).await;
+                    #[cfg(target_os = "android")]
+                    log::info!("voice ws closed ({})", target.kind);
                     break;
                 }
                 Err(WsConnectError::Http(status, msg)) => {
                     saw_http_reject = true;
                     last_err = format!("Voice endpoint rejected ({})", status);
+                    #[cfg(target_os = "android")]
+                    log::warn!("voice ws http error {} via {}: {}", status, target.kind, msg);
                     tracing::debug!("voice ws http error {}: {}", status, msg);
                 }
                 Err(WsConnectError::Network(msg)) => {
+                    #[cfg(target_os = "android")]
+                    log::warn!("voice ws network error via {}: {}", target.kind, msg);
                     link.mark_target_result(&target, false);
                     last_err = msg;
                 }
@@ -429,6 +480,11 @@ async fn run_voice_socket(
         // Drain queued JSON commands first so control messages bypass PCM backlog.
         let mut send_failed = false;
         while let Some(cmd) = vm.pop_next_cmd() {
+            #[cfg(target_os = "android")]
+            log::info!("voice ws sending cmd: {}", cmd.kind);
+            if cmd.kind == "start" {
+                *vm.start_sent_at.lock().unwrap() = Some(Instant::now());
+            }
             if sink.send(Message::Text(cmd.text.into())).await.is_err() {
                 send_failed = true;
                 break;
@@ -901,6 +957,23 @@ mod tests {
         assert!(!vm.is_voice_desired());
         vm.send_voice_pcm(&[9u8; 960]);
         assert!(vm.pop_next_voice_pcm().is_none());
+
+        // An idle snapshot right after `start` went out is the pre-start greeting and is ignored...
+        while vm.pop_next_cmd().is_some() {}
+        assert!(vm.start_voice(&link, r#"{"mode":"realtime"}"#));
+        while vm.pop_next_cmd().is_some() {}
+        *vm.start_sent_at.lock().unwrap() = Some(Instant::now());
+        sink.events.lock().unwrap().clear();
+        vm.handle_inbound_voice_text(&link, r#"{"type":"voice.status","status":{"state":"idle"}}"#);
+        assert!(vm.is_voice_desired());
+        assert!(!sink.events.lock().unwrap().iter().any(|e| e.contains("session.closed")));
+
+        // ...but once the session is confirmed, an idle status means the server lost it.
+        vm.handle_inbound_voice_text(&link, r#"{"type":"session.ready","status":{"state":"listening"}}"#);
+        assert!(vm.is_voice_desired());
+        vm.handle_inbound_voice_text(&link, r#"{"type":"voice.status","status":{"state":"idle"}}"#);
+        assert!(!vm.is_voice_desired());
+        assert!(sink.events.lock().unwrap().iter().any(|e| e.contains("session.closed") && e.contains("server-idle")));
 
         // PhoneMic gating
         vm.send_phone_mic_pcm(&[3u8; 960]);

@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
@@ -136,6 +137,9 @@ class VoiceTalkController(
     private var outputLevel = 0f
 
     @Volatile
+    private var liveOutputRms = 0f
+
+    @Volatile
     private var lastServerStatusJson: JSONObject? = null
 
     @Volatile
@@ -143,6 +147,9 @@ class VoiceTalkController(
 
     @Volatile
     private var lastMicEmitAtMs = 0L
+
+    @Volatile
+    private var lastOutputEmitAtMs = 0L
 
     private var speechFrameCount = 0
     private var lastLocalBargeInAtMs = 0L
@@ -282,6 +289,7 @@ class VoiceTalkController(
         }
 
         val started = HyperDeckNative.nativeVoiceStart(cleanOpts)
+        Log.i("HyperDeckVoice", "startVoice nativeVoiceStart=$started captureRunning=$captureRunning aec=$aecActive ns=$nsActive")
         if (!started) {
             synchronized(lifecycleLock) {
                 voiceSessionActive = false
@@ -315,6 +323,7 @@ class VoiceTalkController(
             }
         }
         val ok = HyperDeckNative.nativeVoiceStop(cleanDisp)
+        Log.i("HyperDeckVoice", "stopVoice disposition=$cleanDisp ok=$ok")
         emitStateEvent("voice.state")
         return ok
     }
@@ -518,8 +527,12 @@ class VoiceTalkController(
         val type = obj.optString("type", "")
         val status = obj.optJSONObject("status")
         if (status != null) {
-            lastServerStatusJson = status
-            serverState = status.optString("state", serverState)
+            val stName = status.optString("state", serverState)
+            val ignoreInitialIdle = type == "voice.status" && voiceSessionActive && stName == "idle"
+            if (!ignoreInitialIdle) {
+                lastServerStatusJson = status
+                serverState = stName
+            }
             localMuted = status.optBoolean("muted", localMuted)
             playbackTarget = status.optString("playbackTarget", playbackTarget)
             vadBargeIn = status.optBoolean("vadBargeIn", vadBargeIn)
@@ -548,11 +561,19 @@ class VoiceTalkController(
             "voice.target" -> {
                 if (playbackTarget == "mac") flushPlayback()
             }
-            "session.started", "session.ready", "voice.state", "output.audio.started", "turn.started", "turn.ended" -> {
+            "session.started", "session.ready" -> {
+                Log.i("HyperDeckVoice", "event=$type serverState=$serverState active=$voiceSessionActive capturing=$captureRunning")
+                if (voiceSessionActive && (serverState == "idle" || serverState == "connecting")) {
+                    serverState = "listening"
+                }
+                updateForegroundNotification()
+            }
+            "voice.state", "output.audio.started", "turn.started", "turn.ended" -> {
                 updateForegroundNotification()
             }
             "output.audio.done" -> {
                 outputLevel = 0f
+                liveOutputRms = 0f
                 lastOutputRms = 0f
                 updateForegroundNotification()
                 if (!voiceSessionActive && playbackRunning) {
@@ -561,12 +582,14 @@ class VoiceTalkController(
                 }
             }
             "session.closed" -> {
+                Log.i("HyperDeckVoice", "event=session.closed active=$voiceSessionActive")
                 synchronized(lifecycleLock) {
                     if (voiceSessionActive) {
                         voiceSessionActive = false
                         serverState = "idle"
                         micLevel = 0f
                         outputLevel = 0f
+                        liveOutputRms = 0f
                         flushPlayback()
                         stopPlaybackLocked()
                         if (!phoneMicActive) {
@@ -583,12 +606,15 @@ class VoiceTalkController(
                 if (errMsg != null) {
                     lastError = errMsg
                 }
+                Log.w("HyperDeckVoice", "event=voice.error err=$errMsg serverState=$serverState")
                 if (serverState == "idle" || serverState == "error" || status == null) {
+                    serverState = "error"
                     synchronized(lifecycleLock) {
                         if (voiceSessionActive) {
                             voiceSessionActive = false
                             micLevel = 0f
                             outputLevel = 0f
+                            liveOutputRms = 0f
                             flushPlayback()
                             stopPlaybackLocked()
                             if (!phoneMicActive) {
@@ -639,6 +665,7 @@ class VoiceTalkController(
         lastPlaybackAudioAtMs = 0L
         lastOutputRms = 0f
         outputLevel = 0f
+        liveOutputRms = 0f
         val t = audioTrack ?: return
         synchronized(flushLock) {
             try {
@@ -878,8 +905,15 @@ class VoiceTalkController(
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             var transientPosted = false
             while (playbackRunning) {
+                var drained = false
                 val item: Pair<Long, ByteArray>? = synchronized(playQueueLock) {
                     while (playbackRunning && playQueue.isEmpty()) {
+                        if (liveOutputRms > 0f) {
+                            // Queue ran dry: leave the lock first, then tell the UI playback went silent.
+                            liveOutputRms = 0f
+                            drained = true
+                            return@synchronized null
+                        }
                         if (!voiceSessionActive && lastPlaybackAudioAtMs > 0L &&
                             System.currentTimeMillis() - lastPlaybackAudioAtMs >= 1500L &&
                             !transientPosted
@@ -895,6 +929,15 @@ class VoiceTalkController(
                     }
                     if (!playbackRunning) null else playQueue.removeFirstOrNull()
                 }
+                if (drained && !appPaused) {
+                    lastOutputEmitAtMs = System.currentTimeMillis()
+                    onVoiceEventJson(JSONObject().apply {
+                        put("type", "voice.level")
+                        put("micLevel", micLevel.toDouble())
+                        put("outputLevel", 0.0)
+                        put("capturing", captureRunning)
+                    }.toString())
+                }
                 val (epoch, bytes) = item ?: continue
                 transientPosted = false
                 if (epoch != playbackEpoch.get() || localMuted) continue
@@ -902,12 +945,25 @@ class VoiceTalkController(
                 var off = 0
                 while (off < bytes.size && playbackRunning && epoch == playbackEpoch.get() && !localMuted) {
                     val step = minOf(960, bytes.size - off)
+                    val chunkRms = computePcm16Rms(bytes, off, step)
+                    liveOutputRms = (liveOutputRms * 0.3f + chunkRms * 0.7f).coerceIn(0f, 1f)
                     val written = try {
                         track.write(bytes, off, step, AudioTrack.WRITE_BLOCKING)
                     } catch (_: Throwable) {
                         -1
                     }
                     if (written <= 0) break
+                    val nowPlay = System.currentTimeMillis()
+                    if (!appPaused && nowPlay - lastOutputEmitAtMs >= 55L) {
+                        lastOutputEmitAtMs = nowPlay
+                        val lvl = maxOf(outputLevel, liveOutputRms)
+                        onVoiceEventJson(JSONObject().apply {
+                            put("type", "voice.level")
+                            put("micLevel", micLevel.toDouble())
+                            put("outputLevel", lvl.toDouble())
+                            put("capturing", captureRunning)
+                        }.toString())
+                    }
                     off += written
                 }
             }
@@ -941,6 +997,7 @@ class VoiceTalkController(
         lastPlaybackAudioAtMs = 0L
         lastOutputRms = 0f
         outputLevel = 0f
+        liveOutputRms = 0f
     }
 
     private fun processCapturedFrame(frame: ByteArray, forPhoneMic: Boolean) {
@@ -950,10 +1007,11 @@ class VoiceTalkController(
         val now = System.currentTimeMillis()
         if (!appPaused && now - lastMicEmitAtMs >= 80L) {
             lastMicEmitAtMs = now
+            val outLvl = maxOf(outputLevel, liveOutputRms)
             onVoiceEventJson(JSONObject().apply {
                 put("type", "voice.level")
                 put("micLevel", micLevel.toDouble())
-                put("outputLevel", outputLevel.toDouble())
+                put("outputLevel", outLvl.toDouble())
                 put("capturing", true)
             }.toString())
         }
@@ -1249,7 +1307,7 @@ class VoiceTalkController(
         if (!base.has("enabled")) base.put("enabled", true)
         if (!base.has("state")) base.put("state", serverState)
         if (voiceSessionActive && base.optString("state", "idle") == "idle") {
-            base.put("state", serverState)
+            base.put("state", if (serverState == "idle") "connecting" else serverState)
         }
         base.put("available", available())
         base.put("active", voiceSessionActive)
@@ -1258,7 +1316,7 @@ class VoiceTalkController(
         base.put("permissionGranted", hasRecordPermission())
         base.put("muted", localMuted)
         base.put("micLevel", if (captureRunning) micLevel.toDouble() else base.optDouble("micLevel", 0.0))
-        base.put("outputLevel", outputLevel.toDouble())
+        base.put("outputLevel", maxOf(outputLevel, liveOutputRms).toDouble())
         base.put("playbackTarget", playbackTarget)
         base.put("audioRoute", activeRoute)
         base.put("activeDeviceId", activeDeviceId)
@@ -1303,18 +1361,20 @@ class VoiceTalkController(
         onVoiceEventJson(payload)
     }
 
-    private fun computePcm16Rms(bytes: ByteArray): Float {
-        if (bytes.size < 2) return 0f
+    private fun computePcm16Rms(bytes: ByteArray, offset: Int = 0, len: Int = bytes.size): Float {
+        val end = minOf(bytes.size, offset + len)
+        if (end - offset < 2) return 0f
         var sumSq = 0.0
-        var i = 0
-        val count = bytes.size / 2
-        while (i + 1 < bytes.size) {
+        var i = offset
+        var count = 0
+        while (i + 1 < end) {
             val lo = bytes[i].toInt() and 0xFF
             val hi = bytes[i + 1].toInt()
             val sample = (hi shl 8) or lo
             val norm = sample / 32768.0
             sumSq += norm * norm
             i += 2
+            count++
         }
         return if (count > 0) sqrt(sumSq / count).toFloat().coerceIn(0f, 1f) else 0f
     }
