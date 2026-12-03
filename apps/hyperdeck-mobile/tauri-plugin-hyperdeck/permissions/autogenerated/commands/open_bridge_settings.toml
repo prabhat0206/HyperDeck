@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-open-bridge-settings"
+description = "Enables the open_bridge_settings command without any pre-configured scope."
+commands.allow = ["open_bridge_settings"]
+
+[[permission]]
+identifier = "deny-open-bridge-settings"
+description = "Denies the open_bridge_settings command without any pre-configured scope."
+commands.deny = ["open_bridge_settings"]

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-forget-pc"
+description = "Enables the forget_pc command without any pre-configured scope."
+commands.allow = ["forget_pc"]
+
+[[permission]]
+identifier = "deny-forget-pc"
+description = "Denies the forget_pc command without any pre-configured scope."
+commands.deny = ["forget_pc"]

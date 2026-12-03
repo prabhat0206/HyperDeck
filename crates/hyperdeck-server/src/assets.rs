@@ -24,9 +24,31 @@ pub fn settings_html() -> Response {
 }
 
 pub fn favicon_ico() -> Response {
-    match Assets::get("phonebox.ico") {
+    match Assets::get("hyperdeck.ico") {
         Some(f) => (
             [(header::CONTENT_TYPE, "image/x-icon")],
+            f.data.into_owned(),
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub fn logo_svg() -> Response {
+    match Assets::get("hyperdeck-logo.svg") {
+        Some(f) => (
+            [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
+            f.data.into_owned(),
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub fn icon_png() -> Response {
+    match Assets::get("hyperdeck-icon.png") {
+        Some(f) => (
+            [(header::CONTENT_TYPE, "image/png")],
             f.data.into_owned(),
         )
             .into_response(),

@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HyperDeck Settings</title>
-<link rel="icon" href="/favicon.ico">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/favicon.ico">
 <style>
 :root {
   --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f8f9fb; --line: #e3e6eb; --text: #14171c; --muted: #6b7280;
@@ -1018,7 +1019,7 @@ html.mac-ui .idx-title-btn { padding: 6px 10px; }
 <body>
 <header id="hdr">
   <button type="button" class="icon-btn" id="navToggleBtn" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="true"></button>
-  <img src="/favicon.ico" alt="" width="28" height="28">
+  <img src="/logo.svg" alt="HyperDeck" width="28" height="28">
   <h1>HyperDeck</h1><span class="ver" id="ver"></span><span class="pill" id="osPill" hidden></span>
   <span class="pill" id="phone"><i></i><span data-i18n="s.phoneStatus">Phone…</span></span>
   <button class="btn sm upd-top" id="updTop" hidden></button>
@@ -1524,7 +1525,7 @@ html.mac-ui .idx-title-btn { padding: 6px 10px; }
         <p class="hint" style="margin:0 0 12px">Show active and recent Warp Agent / Oz runs on the AI sessions widget (off by default). Only session metadata, status, model and token totals are kept; prompts, replies and tool arguments are never shown, stored or sent. Warp handles command approvals internally via Profiles &amp; Permissions (third-party CLIs running inside Warp tabs still use their own HyperDeck hooks).</p>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="warp.sessions" aria-labelledby="warpSessionsLabel"><span></span></label> <span id="warpSessionsLabel">Show Warp sessions</span></div>
         <label class="check"><input type="checkbox" data-bind="warp.shareSessionTitles"> <span>Show Warp session titles on the phone</span></label>
-        <label class="check"><input type="checkbox" data-bind="warp.includeCloudRuns"> <span>Also include Oz cloud &amp; CLI runs</span></label>
+        <label class="check"><input type="checkbox" data-bind="warp.includeCloudRuns"> <span>Also include Oz cloud &amp; CLI runs (uses standalone <code>oz</code> CLI when available; skips Warp.app's bundled wrapper on macOS to prevent Dock flashes)</span></label>
       </div>
 
       <div class="card" data-area="device" id="bridgeCard" style="display:none">

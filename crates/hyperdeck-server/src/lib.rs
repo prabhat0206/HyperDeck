@@ -26,6 +26,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/panel/", get(routes_core::get_panel_root))
         .route("/panel/{*file}", get(routes_core::get_panel_file))
         .route("/favicon.ico", get(routes_core::get_favicon))
+        .route("/logo.svg", get(routes_core::get_logo))
+        .route("/icon.png", get(routes_core::get_icon))
         .route("/api/info", get(routes_core::get_info))
         .route("/api/catalog", get(routes_core::get_catalog))
         .route("/api/latency", get(routes_core::get_latency))

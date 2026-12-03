@@ -143,6 +143,46 @@ size_t pb_malloc_trim(void) {
     return malloc_zone_pressure_relief(NULL, 0);
 }
 
+static NSImage *pb_create_menubar_icon(void) {
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(18.0, 18.0)
+                                  flipped:NO
+                           drawingHandler:^BOOL(NSRect dstRect) {
+        (void)dstRect;
+        NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
+        [ctx saveGraphicsState];
+
+        [[NSColor blackColor] setFill];
+        NSBezierPath *outer = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.5, 1.5, 15.0, 15.0)
+                                                              xRadius:3.8
+                                                              yRadius:3.8];
+        [outer fill];
+
+        [ctx setCompositingOperation:NSCompositingOperationClear];
+        NSBezierPath *leftLeg = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(4.3, 4.3, 2.5, 9.4)
+                                                                xRadius:1.25
+                                                                yRadius:1.25];
+        [leftLeg fill];
+
+        NSBezierPath *rightLeg = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(11.2, 4.3, 2.5, 9.4)
+                                                                 xRadius:1.25
+                                                                 yRadius:1.25];
+        [rightLeg fill];
+
+        NSBezierPath *bridge = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(5.6, 7.6, 6.8, 2.8)
+                                                               xRadius:1.4
+                                                               yRadius:1.4];
+        [bridge fill];
+
+        [ctx restoreGraphicsState];
+        return YES;
+    }];
+    if (img) {
+        [img setTemplate:YES];
+        [img setAccessibilityDescription:@"HyperDeck"];
+    }
+    return img;
+}
+
 void pb_menubar_run(
     const char *version_utf8,
     pb_menubar_cb_t callback,
@@ -213,9 +253,14 @@ void pb_menubar_run(
 
         NSStatusBar *bar = [NSStatusBar systemStatusBar];
         NSStatusItem *barItem = [bar statusItemWithLength:NSVariableStatusItemLength];
-        NSImage *img = [NSImage imageWithSystemSymbolName:@"iphone" accessibilityDescription:@"HyperDeck"];
+        NSImage *img = pb_create_menubar_icon();
+        if (!img) {
+            img = [NSImage imageWithSystemSymbolName:@"iphone" accessibilityDescription:@"HyperDeck"];
+            if (img) {
+                [img setTemplate:YES];
+            }
+        }
         if (img) {
-            [img setTemplate:YES];
             [[barItem button] setImage:img];
         } else {
             [[barItem button] setTitle:@"HyperDeck"];

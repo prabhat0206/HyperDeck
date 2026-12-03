@@ -1,6 +1,12 @@
-# HyperDeck
+<p align="center">
+  <img src="crates/hyperdeck-server/assets/hyperdeck-icon.png" width="112" height="112" alt="HyperDeck logo" />
+</p>
 
-[![CI](https://github.com/prabhat0206/HyperDeck/actions/workflows/ci.yml/badge.svg)](https://github.com/prabhat0206/HyperDeck/actions/workflows/ci.yml)
+<h1 align="center">HyperDeck</h1>
+
+<p align="center">
+  <a href="https://github.com/prabhat0206/HyperDeck/actions/workflows/ci.yml"><img src="https://github.com/prabhat0206/HyperDeck/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+</p>
 
 **HyperDeck** is a native **Rust rewrite** of the [PhoneBox](https://github.com/ersinkoc/phonebox) desktop agent for macOS, maintained by **Prabhat Ranjan**.
 

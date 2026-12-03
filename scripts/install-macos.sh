@@ -26,7 +26,11 @@ if [ ! -x "$BIN_SRC" ] && [ -x "$ROOT/hyperdeck" ]; then
   BIN_SRC="$ROOT/hyperdeck"
 fi
 MRA_STAGE_DIR="${HYPERDECK_MRA_DIR:-$ROOT/target/mediaremote}"
-ICO_SRC="$ROOT/crates/hyperdeck-server/assets/phonebox.ico"
+ICON_PNG_SRC="$ROOT/crates/hyperdeck-server/assets/hyperdeck-icon.png"
+if [ ! -f "$ICON_PNG_SRC" ] && [ -f "$ROOT/hyperdeck-icon.png" ]; then
+  ICON_PNG_SRC="$ROOT/hyperdeck-icon.png"
+fi
+ICO_SRC="$ROOT/crates/hyperdeck-server/assets/hyperdeck.ico"
 BIN_DST="$APP_BUNDLE/Contents/MacOS/hyperdeck"
 SIGN_ID="${HYPERDECK_CODESIGN_ID:-${DESKBOX_CODESIGN_ID:-${PHONEBOX_CODESIGN_ID:-631CDCD483F4AEAF1C650DCE03142D57447BE038}}}"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
@@ -116,12 +120,16 @@ install -m 755 "$BIN_SRC" "$STAGE_BUNDLE/Contents/MacOS/hyperdeck"
 cp -a "$MRA_STAGE_DIR/MediaRemoteAdapter.framework" "$STAGE_BUNDLE/Contents/Frameworks/MediaRemoteAdapter.framework"
 install -m 755 "$MRA_STAGE_DIR/mediaremote-adapter.pl" "$STAGE_BUNDLE/Contents/Resources/mediaremote-adapter.pl"
 
-if [ -f "$ICO_SRC" ] && command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
+if command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
   ICONSET_TMP="$(mktemp -d "${TMPDIR:-/tmp}/hyperdeck-iconset.XXXXXX")"
   ICON_PNG="$ICONSET_TMP/base.png"
   ICONSET_DIR="$ICONSET_TMP/HyperDeck.iconset"
   mkdir -p "$ICONSET_DIR"
-  if python3 - "$ICO_SRC" "$ICON_PNG" <<'PY'
+  HAVE_ICON_PNG=0
+  if [ -f "$ICON_PNG_SRC" ]; then
+    cp "$ICON_PNG_SRC" "$ICON_PNG"
+    HAVE_ICON_PNG=1
+  elif [ -f "$ICO_SRC" ] && python3 - "$ICO_SRC" "$ICON_PNG" <<'PY'
 import pathlib, struct, sys
 ico = pathlib.Path(sys.argv[1]).read_bytes()
 if len(ico) < 6 or ico[2] != 1 or ico[3] != 0:
@@ -143,7 +151,10 @@ if not best:
 pathlib.Path(sys.argv[2]).write_bytes(best)
 PY
   then
-    for spec in "icon_16x16.png:16" "icon_16x16@2x.png:32" "icon_32x32.png:32" "icon_32x32@2x.png:64" "icon_128x128.png:128" "icon_128x128@2x.png:256" "icon_256x256.png:256" "icon_256x256@2x.png:512"; do
+    HAVE_ICON_PNG=1
+  fi
+  if [ "$HAVE_ICON_PNG" -eq 1 ]; then
+    for spec in "icon_16x16.png:16" "icon_16x16@2x.png:32" "icon_32x32.png:32" "icon_32x32@2x.png:64" "icon_128x128.png:128" "icon_128x128@2x.png:256" "icon_256x256.png:256" "icon_256x256@2x.png:512" "icon_512x512.png:512" "icon_512x512@2x.png:1024"; do
       name="${spec%%:*}"
       px="${spec##*:}"
       sips -z "$px" "$px" "$ICON_PNG" --out "$ICONSET_DIR/$name" >/dev/null 2>&1 || true

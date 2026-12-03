@@ -13,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 pub const NOTIFIER_SWIFT_SOURCE: &str = include_str!("../assets/notifier.swift");
-pub const HYPERDECK_ICO_BYTES: &[u8] = include_bytes!("../../hyperdeck-server/assets/phonebox.ico");
+pub const HYPERDECK_ICO_BYTES: &[u8] = include_bytes!("../../hyperdeck-server/assets/hyperdeck.ico");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifierState {

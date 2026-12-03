@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -9,7 +9,9 @@ use tokio::sync::{broadcast, Mutex as AsyncMutex, Notify};
 
 use hyperdeck_core::config::ConfigStore;
 use hyperdeck_core::paths::{now_unix_ms, write_private_atomic};
-use hyperdeck_core::security::{UsbLink, USB_KEY_URI, USB_PACKAGE, USB_PIN_URI};
+use hyperdeck_core::security::{
+    AndroidCompanionSpec, UsbLink, ANDROID_COMPANIONS,
+};
 use hyperdeck_core::state::{BatteryTracker, PhonePresence};
 use hyperdeck_core::traits::SessionLockProvider;
 
@@ -19,8 +21,7 @@ use crate::protocol::{
     shell, start_adb_server_once,
 };
 
-pub const PANEL_ACTIVITY: &str = "net.oxog.phonebox.deskpanel/.MainActivity";
-const HOME_ALIAS: &str = "net.oxog.phonebox.deskpanel/.HomeAlias";
+pub const PANEL_ACTIVITY: &str = "com.prabhat.hyperdeck.panel/.MainActivity";
 const RULE: &str = "tcp:8765";
 const KEY_RETRY_MS: u128 = 30_000;
 const KEY_REFRESH_MS: u128 = 120_000;
@@ -53,6 +54,7 @@ struct AdbInner {
     last_problem: Option<String>,
     standby_no_serial_logged: bool,
     applied_screen: HashMap<String, bool>,
+    companions: HashMap<String, &'static AndroidCompanionSpec>,
 }
 
 #[derive(Clone)]
@@ -105,6 +107,7 @@ impl AdbReverse {
             last_problem: None,
             standby_no_serial_logged: false,
             applied_screen: HashMap::new(),
+            companions: HashMap::new(),
         };
         take_handoff(&handoff_path, &mut inner, now_unix_ms());
 
@@ -279,6 +282,7 @@ impl AdbReverse {
             inner.key_tried_at.retain(|d, _| devices.contains(d));
             inner.old_app.retain(|d| devices.contains(d));
             inner.missing_app.retain(|d| devices.contains(d));
+            inner.companions.retain(|d, _| devices.contains(d));
         }
         self.usb.retain(&devices);
 
@@ -386,16 +390,36 @@ impl AdbReverse {
                 continue;
             }
 
-            let installed = shell(addr, d, &format!("pm path {}", USB_PACKAGE))
-                .await
-                .map(|o| o.contains("package:"))
-                .unwrap_or(false);
-            {
+            let mut detected_companion: Option<&'static AndroidCompanionSpec> = None;
+            for spec in &ANDROID_COMPANIONS {
+                if shell(addr, d, &format!("pm path {}", spec.package))
+                    .await
+                    .map(|o| o.contains("package:"))
+                    .unwrap_or(false)
+                {
+                    detected_companion = Some(spec);
+                    break;
+                }
+            }
+            let installed = detected_companion.is_some();
+            let prev_companion = {
                 let mut inner = self.inner.write().unwrap();
-                if installed {
+                let prev = inner.companions.get(d).map(|c| c.package);
+                if let Some(spec) = detected_companion {
+                    inner.companions.insert(d.clone(), spec);
                     inner.missing_app.retain(|x| x != d);
-                } else if !inner.missing_app.contains(d) {
-                    inner.missing_app.push(d.clone());
+                } else {
+                    inner.companions.remove(d);
+                    if !inner.missing_app.contains(d) {
+                        inner.missing_app.push(d.clone());
+                    }
+                }
+                prev
+            };
+            if let Some(spec) = detected_companion {
+                if prev_companion != Some(spec.package) {
+                    self.inner.write().unwrap().key_tried_at.remove(d);
+                    self.inner.write().unwrap().home_set.remove(d);
                 }
             }
             if !installed {
@@ -405,9 +429,10 @@ impl AdbReverse {
                 ));
                 continue;
             }
+            let companion = detected_companion.unwrap();
 
-            if !keyed {
-                self.read_key(addr, d).await;
+            if !keyed || prev_companion != Some(companion.package) {
+                self.read_key(addr, d, companion).await;
             }
             if ruled {
                 self.light_if_new(addr, d, "phone reconnected").await;
@@ -468,19 +493,22 @@ impl AdbReverse {
         }
 
         if cfg.display.home_screen {
-            let candidates: Vec<String> = {
+            let candidates: Vec<(String, &'static str)> = {
                 let inner = self.inner.read().unwrap();
                 devices
                     .iter()
                     .filter(|d| !inner.home_set.contains(*d) && !unreachable.contains(*d))
-                    .cloned()
+                    .filter_map(|d| {
+                        let alias = inner.companions.get(d.as_str())?.home_alias;
+                        Some((d.clone(), alias))
+                    })
                     .collect()
             };
-            for d in candidates {
+            for (d, home_alias) in candidates {
                 if let Ok(r) = shell(
                     addr,
                     &d,
-                    &format!("cmd package set-home-activity {}", HOME_ALIAS),
+                    &format!("cmd package set-home-activity {}", home_alias),
                 )
                 .await
                 {
@@ -591,17 +619,27 @@ impl AdbReverse {
         Ok(())
     }
 
-    async fn read_key(&self, addr: SocketAddr, d: &str) {
+    fn companion_activity(&self, device: &str) -> &'static str {
+        self.inner
+            .read()
+            .unwrap()
+            .companions
+            .get(device)
+            .map(|c| c.main_activity)
+            .unwrap_or(PANEL_ACTIVITY)
+    }
+
+    async fn read_key(&self, addr: SocketAddr, d: &str, companion: &AndroidCompanionSpec) {
         self.inner
             .write()
             .unwrap()
             .key_tried_at
             .insert(d.to_string(), Instant::now());
-        let dump = shell(addr, d, &format!("dumpsys package {}", USB_PACKAGE))
+        let dump = shell(addr, d, &format!("dumpsys package {}", companion.package))
             .await
             .unwrap_or_default();
-        let key = if UsbLink::owns_key_provider(&dump) {
-            shell(addr, d, &format!("content query --uri {}", USB_KEY_URI))
+        let key = if UsbLink::owns_key_provider_for(&dump, companion.package) {
+            shell(addr, d, &format!("content query --uri {}", companion.key_uri))
                 .await
                 .ok()
                 .and_then(|out| UsbLink::parse_key(&out))
@@ -612,7 +650,10 @@ impl AdbReverse {
             let _ = shell(
                 addr,
                 d,
-                &format!("content insert --uri {} --bind fp:s:{}", USB_PIN_URI, self.usb.pin),
+                &format!(
+                    "content insert --uri {} --bind fp:s:{}",
+                    companion.pin_uri, self.usb.pin
+                ),
             )
             .await;
             self.usb.set_key(d, &k);
@@ -676,7 +717,8 @@ impl AdbReverse {
                 }
             }
         }
-        let mut cmd = format!("am start -n {}", PANEL_ACTIVITY);
+        let activity = self.companion_activity(device);
+        let mut cmd = format!("am start -n {}", activity);
         if standby && wake_on_unlock {
             cmd.push_str(" --ez agentWake true");
         }
@@ -687,9 +729,50 @@ impl AdbReverse {
     pub async fn open_panel(&self) {
         let Some(addr) = adb_server_addr() else { return };
         for d in self.devices() {
+            let activity = self.companion_activity(&d);
             let _ = shell(addr, &d, "input keyevent KEYCODE_WAKEUP").await;
-            let _ = shell(addr, &d, &format!("am start -n {}", PANEL_ACTIVITY)).await;
+            let _ = shell(addr, &d, &format!("am start -n {}", activity)).await;
         }
+    }
+
+    pub async fn install_apk(&self, apk_path: &Path) -> Result<usize, String> {
+        let adb_bin = find_adb(self.cfg.get().adb_path.as_deref())
+            .ok_or_else(|| "adb not found: install android-platform-tools or set adbPath".to_string())?;
+        let mut targets = self.devices();
+        if targets.is_empty() {
+            targets = self.all_devices();
+        }
+        if targets.is_empty() {
+            return Err("No connected ADB device found".to_string());
+        }
+        let mut installed_count = 0usize;
+        for d in &targets {
+            let output = tokio::process::Command::new(&adb_bin)
+                .arg("-s")
+                .arg(d)
+                .arg("install")
+                .arg("-r")
+                .arg(apk_path)
+                .output()
+                .await
+                .map_err(|e| format!("failed to run adb install: {}", e))?;
+            if !output.status.success() {
+                let msg = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                let out = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                return Err(format!(
+                    "adb install failed on {}: {}",
+                    d,
+                    if !msg.is_empty() { msg } else { out }
+                ));
+            }
+            installed_count += 1;
+            let mut inner = self.inner.write().unwrap();
+            inner.missing_app.retain(|x| x != d);
+            inner.companions.remove(d);
+            inner.key_tried_at.remove(d);
+        }
+        self.poke_reconcile();
+        Ok(installed_count)
     }
 
     pub async fn sleep_phones(&self) {
@@ -735,9 +818,10 @@ impl AdbReverse {
             let res = if locked {
                 shell(addr, &device, "input keyevent KEYCODE_SLEEP").await
             } else {
+                let activity = self.companion_activity(&device);
                 let _ = shell(addr, &device, "input keyevent KEYCODE_WAKEUP").await;
                 let _ = shell(addr, &device, "wm dismiss-keyguard").await;
-                shell(addr, &device, &format!("am start -n {}", PANEL_ACTIVITY)).await
+                shell(addr, &device, &format!("am start -n {}", activity)).await
             };
             if res.is_ok() {
                 self.inner

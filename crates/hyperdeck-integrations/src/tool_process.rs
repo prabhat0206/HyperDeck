@@ -39,7 +39,6 @@ pub fn find_tool(tool: &str) -> Option<PathBuf> {
         "/usr/local/bin",
         "/usr/bin",
         "/Volumes/Drive/.system/homebrew/bin",
-        "/Applications/Warp.app/Contents/Resources/bin",
     ] {
         dirs.push(PathBuf::from(extra));
     }

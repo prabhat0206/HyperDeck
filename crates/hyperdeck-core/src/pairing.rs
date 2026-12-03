@@ -91,7 +91,7 @@ impl PairingCodes {
         let encoded_pc = pct_encode(pc);
         let encoded_hosts: Vec<String> = hosts.iter().map(|h| pct_encode(h)).collect();
         format!(
-            "https://ersinkoc.github.io/phonebox/pair/#v=1&pc={}&fp={}&port={}&h={}&c={}",
+            "hyperdeck://pair/#v=1&pc={}&fp={}&port={}&h={}&c={}",
             encoded_pc,
             fingerprint,
             port,
@@ -154,7 +154,9 @@ mod tests {
         // Single-use
         assert!(!pc.claim(Some(&code), 1600));
 
-        let svg = PairingCodes::svg("https://ersinkoc.github.io/phonebox/pair/#v=1&c=abc");
+        let link = PairingCodes::link("Mac Studio", "deadbeef", 8766, &["192.168.1.10".into()], &code);
+        assert!(link.starts_with("hyperdeck://pair/#v=1&pc=Mac%20Studio&fp=deadbeef&port=8766"));
+        let svg = PairingCodes::svg(&link);
         assert!(svg.contains("<svg"));
         assert!(svg.contains("#000000"));
     }

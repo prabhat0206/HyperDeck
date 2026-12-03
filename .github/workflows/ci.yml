@@ -58,3 +58,57 @@ jobs:
 
       - name: Run release binary smoke test
         run: python3 scripts/smoke-ci.py target/release/hyperdeck
+
+  android-mobile:
+    name: Android Companion APK (Tauri v2)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/hyperdeck-mobile/package-lock.json
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform 36 and NDK
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache mobile Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/hyperdeck-mobile
+
+      - name: Install npm dependencies & run Rust tests
+        working-directory: apps/hyperdeck-mobile
+        run: |
+          npm ci
+          RUSTFLAGS="-D warnings" cargo test --workspace
+
+      - name: Build Android debug APK
+        working-directory: apps/hyperdeck-mobile
+        run: npx tauri android build --target aarch64 --debug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyperdeck-android-debug
+          path: apps/hyperdeck-mobile/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk

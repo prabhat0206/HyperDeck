@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-get-paired-pcs"
+description = "Enables the get_paired_pcs command without any pre-configured scope."
+commands.allow = ["get_paired_pcs"]
+
+[[permission]]
+identifier = "deny-get-paired-pcs"
+description = "Denies the get_paired_pcs command without any pre-configured scope."
+commands.deny = ["get_paired_pcs"]

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-get-bridge-prefs"
+description = "Enables the get_bridge_prefs command without any pre-configured scope."
+commands.allow = ["get_bridge_prefs"]
+
+[[permission]]
+identifier = "deny-get-bridge-prefs"
+description = "Denies the get_bridge_prefs command without any pre-configured scope."
+commands.deny = ["get_bridge_prefs"]

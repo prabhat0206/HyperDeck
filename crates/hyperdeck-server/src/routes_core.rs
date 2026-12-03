@@ -30,6 +30,14 @@ pub async fn get_favicon() -> Response {
     assets::favicon_ico()
 }
 
+pub async fn get_logo() -> Response {
+    assets::logo_svg()
+}
+
+pub async fn get_icon() -> Response {
+    assets::icon_png()
+}
+
 pub async fn get_panel_root(uri: Uri) -> Response {
     assets::serve_panel_root(&uri)
 }
@@ -521,9 +529,12 @@ pub async fn post_pair_start(State(state): State<AppState>) -> Response {
     let fp = &state.cert.fingerprint;
     let pc = machine_name();
     let link = PairingCodes::link(&pc, fp, state.lan_port_bound as i32, &hosts, &code);
+    let repo = state.cfg.get().updates.repo;
+    let repo = repo.trim();
+    let repo = if repo.is_empty() { "prabhat0206/HyperDeck" } else { repo };
     let apk = format!(
-        "https://github.com/ersinkoc/phonebox/releases/download/v{}/PhoneBox-{}.apk",
-        VERSION, VERSION
+        "https://github.com/{}/releases/download/v{}/HyperDeck-{}.apk",
+        repo, VERSION, VERSION
     );
     Json(serde_json::json!({
         "enabled": true,
@@ -668,12 +679,105 @@ pub async fn post_update_apply() -> Response {
     StatusCode::ACCEPTED.into_response()
 }
 
-pub async fn post_phone_install() -> Response {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(serde_json::json!({ "error": "Auto-install/update is pinned in Phase 1" })),
-    )
-        .into_response()
+pub async fn post_phone_install(State(state): State<AppState>) -> Response {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(p) = std::env::var("HYPERDECK_APK_PATH") {
+        let p = p.trim();
+        if !p.is_empty() {
+            candidates.push(std::path::PathBuf::from(p));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("HyperDeck.apk"));
+            candidates.push(dir.join("../Resources/HyperDeck.apk"));
+        }
+    }
+    candidates.push(std::path::PathBuf::from(
+        "apps/hyperdeck-mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk",
+    ));
+    candidates.push(std::path::PathBuf::from(
+        "apps/hyperdeck-mobile/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk",
+    ));
+
+    let cached_apk = state.paths.local_dir.join("cache").join(format!("HyperDeck-{}.apk", VERSION));
+    let local_apk = candidates.into_iter().find(|p| p.is_file());
+    let apk_path = if let Some(path) = local_apk {
+        path
+    } else if cached_apk.is_file() {
+        cached_apk
+    } else {
+        let repo = state.cfg.get().updates.repo;
+        let repo = repo.trim();
+        let repo = if repo.is_empty() { "prabhat0206/HyperDeck" } else { repo };
+        let url = format!(
+            "https://github.com/{}/releases/download/v{}/HyperDeck-{}.apk",
+            repo, VERSION, VERSION
+        );
+        let dl_client = match reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .timeout(std::time::Duration::from_secs(120))
+            .build()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": format!("HTTP client error: {}", e) })),
+                )
+                    .into_response();
+            }
+        };
+        match dl_client.get(&url).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.bytes().await {
+                Ok(bytes) => {
+                    if let Some(parent) = cached_apk.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if let Err(e) = std::fs::write(&cached_apk, &bytes) {
+                        return (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(serde_json::json!({ "error": format!("Failed to save downloaded APK: {}", e) })),
+                        )
+                            .into_response();
+                    }
+                    cached_apk
+                }
+                Err(e) => {
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        Json(serde_json::json!({ "error": format!("Failed to read APK download: {}", e) })),
+                    )
+                        .into_response();
+                }
+            },
+            Ok(resp) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "error": format!("HyperDeck APK not found locally or at {} (HTTP {})", url, resp.status())
+                    })),
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({ "error": format!("Could not download HyperDeck APK: {}", e) })),
+                )
+                    .into_response();
+            }
+        }
+    };
+
+    match state.adb.install_apk(&apk_path).await {
+        Ok(n) => Json(serde_json::json!({ "ok": true, "installed": n })).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
 }
 
 pub async fn post_restart(State(state): State<AppState>) -> Response {

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-select-pc"
+description = "Enables the select_pc command without any pre-configured scope."
+commands.allow = ["select_pc"]
+
+[[permission]]
+identifier = "deny-select-pc"
+description = "Denies the select_pc command without any pre-configured scope."
+commands.deny = ["select_pc"]

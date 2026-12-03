@@ -16,10 +16,41 @@ use crate::config::LanConfig;
 use crate::helpers::format_mac;
 use crate::paths::{restrict_to_owner, write_private_atomic};
 
-pub const USB_PACKAGE: &str = "net.oxog.phonebox.deskpanel";
-pub const USB_KEY_URI: &str = "content://net.oxog.phonebox.deskpanel.usb/key";
-pub const USB_PIN_URI: &str = "content://net.oxog.phonebox.deskpanel.usb/pin";
+pub const HYPERDECK_USB_PACKAGE: &str = "com.prabhat.hyperdeck.panel";
+pub const LEGACY_USB_PACKAGE: &str = "net.oxog.phonebox.deskpanel";
+pub const USB_PACKAGE: &str = HYPERDECK_USB_PACKAGE;
+pub const USB_KEY_URI: &str = "content://com.prabhat.hyperdeck.panel.usb/key";
+pub const USB_PIN_URI: &str = "content://com.prabhat.hyperdeck.panel.usb/pin";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AndroidCompanionSpec {
+    pub package: &'static str,
+    pub key_uri: &'static str,
+    pub pin_uri: &'static str,
+    pub main_activity: &'static str,
+    pub home_alias: &'static str,
+}
+
+pub const ANDROID_COMPANIONS: [AndroidCompanionSpec; 2] = [
+    AndroidCompanionSpec {
+        package: HYPERDECK_USB_PACKAGE,
+        key_uri: "content://com.prabhat.hyperdeck.panel.usb/key",
+        pin_uri: "content://com.prabhat.hyperdeck.panel.usb/pin",
+        main_activity: "com.prabhat.hyperdeck.panel/.MainActivity",
+        home_alias: "com.prabhat.hyperdeck.panel/.HomeAlias",
+    },
+    AndroidCompanionSpec {
+        package: LEGACY_USB_PACKAGE,
+        key_uri: "content://net.oxog.phonebox.deskpanel.usb/key",
+        pin_uri: "content://net.oxog.phonebox.deskpanel.usb/pin",
+        main_activity: "net.oxog.phonebox.deskpanel/.MainActivity",
+        home_alias: "net.oxog.phonebox.deskpanel/.HomeAlias",
+    },
+];
+
+static HYPERDECK_PROVIDER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\s*\[com\.prabhat\.hyperdeck\.panel\.usb\]:\s*\r?\n\s*Provider\{[0-9a-f]+ com\.prabhat\.hyperdeck\.panel/(?:\.|com\.prabhat\.hyperdeck\.panel\.)UsbKeyProvider\}").unwrap()
+});
 static OWNED_PROVIDER_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^\s*\[net\.oxog\.phonebox\.deskpanel\.usb\]:\s*\r?\n\s*Provider\{[0-9a-f]+ net\.oxog\.phonebox\.deskpanel/(?:\.|net\.oxog\.phonebox\.deskpanel\.)UsbKeyProvider\}").unwrap()
 });
@@ -849,7 +880,15 @@ impl UsbLink {
     }
 
     pub fn owns_key_provider(dumpsys: &str) -> bool {
-        OWNED_PROVIDER_RE.is_match(dumpsys)
+        HYPERDECK_PROVIDER_RE.is_match(dumpsys) || OWNED_PROVIDER_RE.is_match(dumpsys)
+    }
+
+    pub fn owns_key_provider_for(dumpsys: &str, package: &str) -> bool {
+        match package {
+            HYPERDECK_USB_PACKAGE => HYPERDECK_PROVIDER_RE.is_match(dumpsys),
+            LEGACY_USB_PACKAGE => OWNED_PROVIDER_RE.is_match(dumpsys),
+            _ => false,
+        }
     }
 
     pub fn parse_version_name(output: &str) -> Option<String> {
@@ -966,9 +1005,15 @@ mod tests {
 
     #[test]
     fn usb_provider_and_key_parsing() {
-        let dump = "  [net.oxog.phonebox.deskpanel.usb]:\n    Provider{2389287 net.oxog.phonebox.deskpanel/.UsbKeyProvider}\n    versionName=0.10.4\n";
-        assert!(UsbLink::owns_key_provider(dump));
-        assert_eq!(UsbLink::parse_version_name(dump).as_deref(), Some("0.10.4"));
+        let legacy_dump = "  [net.oxog.phonebox.deskpanel.usb]:\n    Provider{2389287 net.oxog.phonebox.deskpanel/.UsbKeyProvider}\n    versionName=0.10.4\n";
+        assert!(UsbLink::owns_key_provider(legacy_dump));
+        assert!(UsbLink::owns_key_provider_for(legacy_dump, LEGACY_USB_PACKAGE));
+        assert!(!UsbLink::owns_key_provider_for(legacy_dump, HYPERDECK_USB_PACKAGE));
+        let hd_dump = "  [com.prabhat.hyperdeck.panel.usb]:\n    Provider{a1b2c3d com.prabhat.hyperdeck.panel/.UsbKeyProvider}\n    versionName=0.10.4\n";
+        assert!(UsbLink::owns_key_provider(hd_dump));
+        assert!(UsbLink::owns_key_provider_for(hd_dump, HYPERDECK_USB_PACKAGE));
+        assert!(!UsbLink::owns_key_provider_for(hd_dump, LEGACY_USB_PACKAGE));
+        assert_eq!(UsbLink::parse_version_name(hd_dump).as_deref(), Some("0.10.4"));
         assert_eq!(
             UsbLink::parse_key("Row: 0 key=B2856MsuyZqtEspwd_JLUTI1wMfCaORtNxZ5gH9To2Q\n").as_deref(),
             Some("B2856MsuyZqtEspwd_JLUTI1wMfCaORtNxZ5gH9To2Q")

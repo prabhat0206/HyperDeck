@@ -523,6 +523,7 @@ struct SessionCaches {
     agy_cli_history: Option<(PathBuf, Option<SystemTime>, u64, Instant, HashMap<String, String>)>,
     warp_oz_cache: Option<(Instant, Vec<OzRunRecord>)>,
     warp_oz_inflight: bool,
+    warp_oz_bundle_logged: bool,
 }
 
 impl Default for SessionCaches {
@@ -550,6 +551,7 @@ impl Default for SessionCaches {
             agy_cli_history: None,
             warp_oz_cache: None,
             warp_oz_inflight: false,
+            warp_oz_bundle_logged: false,
         }
     }
 }
@@ -3476,7 +3478,53 @@ impl SessionMonitor {
     }
 
     fn clear_warp_cache(&self) {
-        self.caches.lock().unwrap().warp_oz_cache = None;
+        let mut c = self.caches.lock().unwrap();
+        c.warp_oz_cache = None;
+        c.warp_oz_bundle_logged = false;
+    }
+
+    fn path_in_macos_app_bundle(path: &Path) -> bool {
+        let mut prev_is_app = false;
+        for comp in path.components() {
+            let s = comp.as_os_str().to_string_lossy();
+            if prev_is_app && s.eq_ignore_ascii_case("Contents") {
+                return true;
+            }
+            prev_is_app = s.to_ascii_lowercase().ends_with(".app");
+        }
+        false
+    }
+
+    fn is_macos_gui_app_wrapper(path: &Path) -> bool {
+        if Self::path_in_macos_app_bundle(path) {
+            return true;
+        }
+        if let Ok(canon) = std::fs::canonicalize(path) {
+            if Self::path_in_macos_app_bundle(&canon) {
+                return true;
+            }
+        }
+        // Also detect thin shell wrappers (e.g. symlinked or copied scripts) that exec into a .app GUI binary.
+        if let Ok(meta) = std::fs::metadata(path) {
+            if meta.len() > 0 && meta.len() <= 4096 {
+                if let Ok(bytes) = std::fs::read(path) {
+                    if !bytes.starts_with(b"\xcf\xfa\xed\xfe")
+                        && !bytes.starts_with(b"\xfe\xed\xfa\xcf")
+                        && !bytes.starts_with(b"\xca\xfe\xba\xbe")
+                        && !bytes.starts_with(b"\x7fELF")
+                    {
+                        let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+                        if text.contains(".app/contents/")
+                            || text.contains("/contents/macos/")
+                            || text.contains("/../../macos/")
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 
     async fn read_warp(&self, cfg: &WarpConfig) -> Vec<AgentSession> {
@@ -3495,6 +3543,9 @@ impl SessionMonitor {
                  ac.last_modified_at AS last_modified_at, \
                  {summary_col} AS summary, \
                  json_extract(ac.conversation_data, '$.run_id') AS run_id, \
+                 CAST(json_extract(ac.conversation_data, '$.conversation_usage_metadata.total_charged_usage.input_tokens') AS INTEGER) AS input_tokens, \
+                 CAST(json_extract(ac.conversation_data, '$.conversation_usage_metadata.total_charged_usage.output_tokens') AS INTEGER) AS output_tokens, \
+                 CAST(json_extract(ac.conversation_data, '$.conversation_usage_metadata.total_charged_usage.input_cache_read_tokens') AS INTEGER) AS cached_input_tokens, \
                  q.working_directory AS working_directory, \
                  q.output_status AS output_status, \
                  q.model_id AS model_id, \
@@ -3526,7 +3577,11 @@ impl SessionMonitor {
             String::new()
         };
 
-        let oz_runs = self.read_oz_runs_cached().await;
+        let oz_runs = if cfg.include_cloud_runs {
+            self.read_oz_runs_cached().await
+        } else {
+            Vec::new()
+        };
         Self::merge_warp_sessions(
             &sqlite_rows,
             &oz_runs,
@@ -3559,25 +3614,47 @@ impl SessionMonitor {
             let caches = self.caches.clone();
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
                 handle.spawn(async move {
-                    let next = match find_tool("oz") {
-                        Some(oz_bin) => {
-                            let oz_str = oz_bin.to_string_lossy().into_owned();
-                            match run_tool(
-                                &oz_str,
-                                &["run", "list", "--limit", "15", "--output-format", "json"],
-                                Duration::from_secs(10),
-                                None,
-                                &[],
-                            )
-                            .await
-                            {
-                                Ok(out) if out.exit_code == 0 => {
-                                    Some(Self::parse_oz_runs_json(&out.output))
-                                }
-                                _ => None,
-                            }
+                    let oz_candidate = find_tool("oz");
+                    #[cfg(target_os = "macos")]
+                    let skipped_bundle = oz_candidate
+                        .as_ref()
+                        .filter(|p| Self::is_macos_gui_app_wrapper(p))
+                        .cloned();
+                    #[cfg(not(target_os = "macos"))]
+                    let skipped_bundle: Option<PathBuf> = None;
+
+                    let next = if let Some(ref bundle_oz) = skipped_bundle {
+                        let mut c = caches.lock().unwrap();
+                        if !c.warp_oz_bundle_logged {
+                            c.warp_oz_bundle_logged = true;
+                            tracing::info!(
+                                "warp oz polling skipped: {} executes inside a macOS .app GUI bundle and would flash the Dock",
+                                bundle_oz.display()
+                            );
                         }
-                        None => Some(Vec::new()),
+                        drop(c);
+                        Some(Vec::new())
+                    } else {
+                        match oz_candidate {
+                            Some(oz_bin) => {
+                                let oz_str = oz_bin.to_string_lossy().into_owned();
+                                match run_tool(
+                                    &oz_str,
+                                    &["run", "list", "--limit", "15", "--output-format", "json"],
+                                    Duration::from_secs(10),
+                                    None,
+                                    &[],
+                                )
+                                .await
+                                {
+                                    Ok(out) if out.exit_code == 0 => {
+                                        Some(Self::parse_oz_runs_json(&out.output))
+                                    }
+                                    _ => None,
+                                }
+                            }
+                            None => Some(Vec::new()),
+                        }
                     };
                     let mut c = caches.lock().unwrap();
                     c.warp_oz_inflight = false;
@@ -3815,11 +3892,15 @@ impl SessionMonitor {
                     .map(|r| r.created_at_ms)
                     .unwrap_or(start_ms);
 
+                let (raw_summary, summary_cwd) =
+                    Self::parse_warp_summary(obj.get("summary").and_then(|v| v.as_str()));
+
                 let cwd = obj
                     .get("working_directory")
                     .and_then(|v| v.as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
+                    .or(summary_cwd.as_deref())
                     .unwrap_or("");
                 let project = if cwd.is_empty() {
                     "Warp".to_string()
@@ -3841,7 +3922,13 @@ impl SessionMonitor {
                     match r.state.as_str() {
                         "IN_PROGRESS" => ("busy".to_string(), None, None),
                         "BLOCKED" => ("waiting".to_string(), Some("input".to_string()), None),
-                        _ if raw_status == "pending" => ("busy".to_string(), None, None),
+                        _ if matches!(
+                            raw_status.as_str(),
+                            "pending" | "inprogress" | "in_progress" | "running"
+                        ) =>
+                        {
+                            ("busy".to_string(), None, None)
+                        }
                         _ if recently_modified => ("busy".to_string(), None, None),
                         _ if sqlite_newer_than_oz => {
                             ("idle".to_string(), None, Some("completed".to_string()))
@@ -3855,7 +3942,9 @@ impl SessionMonitor {
                     }
                 } else {
                     match raw_status.as_str() {
-                        "pending" => ("busy".to_string(), None, None),
+                        "pending" | "inprogress" | "in_progress" | "running" => {
+                            ("busy".to_string(), None, None)
+                        }
                         "failed" => ("failed".to_string(), None, Some("failed".to_string())),
                         "cancelled" => ("stopped".to_string(), None, Some("aborted".to_string())),
                         _ if now_ms - modified_ms >= 0
@@ -3881,10 +3970,6 @@ impl SessionMonitor {
                     .and_then(|s| sanitize_label(s, AGY_MAX_META_CHARS));
                 let model = oz.and_then(|r| r.model.clone()).or(sql_model);
 
-                let raw_summary = obj
-                    .get("summary")
-                    .and_then(|v| v.as_str())
-                    .and_then(sanitize_title);
                 let oz_title = oz.and_then(|r| r.title.clone());
                 let title = if share_titles {
                     oz_title.or(raw_summary)
@@ -3919,6 +4004,19 @@ impl SessionMonitor {
                     s.input_tokens = r.input_tokens;
                     s.output_tokens = r.output_tokens;
                     s.cached_input_tokens = r.cached_input_tokens;
+                } else {
+                    let sql_in = obj.get("input_tokens").and_then(|v| v.as_i64());
+                    let sql_out = obj.get("output_tokens").and_then(|v| v.as_i64());
+                    let sql_cache = obj.get("cached_input_tokens").and_then(|v| v.as_i64());
+                    if sql_in.is_some() || sql_out.is_some() || sql_cache.is_some() {
+                        let total = sql_in.unwrap_or(0)
+                            + sql_out.unwrap_or(0)
+                            + sql_cache.unwrap_or(0);
+                        s.total_tokens = (total > 0).then_some(total);
+                        s.input_tokens = sql_in;
+                        s.output_tokens = sql_out;
+                        s.cached_input_tokens = sql_cache;
+                    }
                 }
                 if s.status == "busy" {
                     s.turn_started_at = Some(since);
@@ -3990,6 +4088,28 @@ impl SessionMonitor {
         out.sort_by(|a, b| b.since.cmp(&a.since));
         out.truncate(WARP_MAX_SESSIONS);
         out
+    }
+
+    fn parse_warp_summary(raw: Option<&str>) -> (Option<String>, Option<String>) {
+        let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+            return (None, None);
+        };
+        if raw.starts_with('{') {
+            if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) {
+                let title = ["title", "summary", "initial_query"]
+                    .iter()
+                    .filter_map(|k| map.get(*k).and_then(|v| v.as_str()))
+                    .find_map(sanitize_title);
+                let cwd = map
+                    .get("initial_working_directory")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                return (title, cwd);
+            }
+        }
+        (sanitize_title(raw), None)
     }
 }
 
@@ -4360,6 +4480,9 @@ mod tests {
                 "last_modified_at": "2026-12-02 08:20:00",
                 "summary": "Build HyperDeck Warp monitor",
                 "run_id": "run-abc",
+                "input_tokens": 500,
+                "output_tokens": 80,
+                "cached_input_tokens": 200,
                 "working_directory": "/Volumes/Drive/Codes/hyperdeck",
                 "output_status": "\"Completed\"",
                 "model_id": "gemini-4-hydrogen-xhigh",
@@ -4406,6 +4529,14 @@ mod tests {
         let oz_runs = SessionMonitor::parse_oz_runs_json(oz_json);
         assert_eq!(oz_runs.len(), 2);
 
+        // SQLite-only fallback (no oz CLI needed) still reads token usage cleanly
+        let sqlite_only = SessionMonitor::merge_warp_sessions(sql_json, &[], false, false, 0);
+        assert_eq!(sqlite_only.len(), 1);
+        assert_eq!(sqlite_only[0].total_tokens, Some(780));
+        assert_eq!(sqlite_only[0].input_tokens, Some(500));
+        assert_eq!(sqlite_only[0].output_tokens, Some(80));
+        assert_eq!(sqlite_only[0].cached_input_tokens, Some(200));
+
         // Local + title off + cloud off
         let local_only = SessionMonitor::merge_warp_sessions(sql_json, &oz_runs, false, false, 0);
         assert_eq!(local_only.len(), 1);
@@ -4438,5 +4569,83 @@ mod tests {
         store.save(r#"{"warp":{"sessions":false}}"#, None).unwrap();
         assert!(mon.snapshot().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_macos_app_bundle_oz_wrappers() {
+        assert!(SessionMonitor::path_in_macos_app_bundle(Path::new(
+            "/Applications/Warp.app/Contents/Resources/bin/oz"
+        )));
+        assert!(SessionMonitor::path_in_macos_app_bundle(Path::new(
+            "/Applications/Warp.app/Contents/MacOS/stable"
+        )));
+        assert!(!SessionMonitor::path_in_macos_app_bundle(Path::new(
+            "/opt/homebrew/bin/oz"
+        )));
+
+        let dir = std::env::temp_dir().join(format!("pb_oz_wrap_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wrapper = dir.join("oz");
+        std::fs::write(
+            &wrapper,
+            "#!/bin/bash\nexec -a \"$0\" \"/Applications/Warp.app/Contents/Resources/bin/../../MacOS/stable\" \"$@\"\n",
+        )
+        .unwrap();
+        assert!(SessionMonitor::is_macos_gui_app_wrapper(&wrapper));
+
+        let standalone = dir.join("oz-standalone");
+        std::fs::write(&standalone, "#!/bin/sh\necho '{\"runs\":[]}'\n").unwrap();
+        assert!(!SessionMonitor::is_macos_gui_app_wrapper(&standalone));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_warp_json_and_plain_summary_titles() {
+        let sql_json = r#"[
+            {
+                "conversation_id": "conv-json-title",
+                "last_modified_at": "2026-12-03 04:00:00",
+                "summary": "{\"initial_query\":\"first analyze repo\",\"title\":\"Analyze Phonebox Repo and ADB Devices\",\"initial_working_directory\":\"/Volumes/Drive/Codes/phonebox-agent\",\"is_restorable\":true}",
+                "run_id": null,
+                "working_directory": null,
+                "output_status": "\"Completed\"",
+                "model_id": "gemini-4-hydrogen-xhigh",
+                "coding_model_id": "",
+                "start_ts": "2026-12-03 03:55:00"
+            },
+            {
+                "conversation_id": "conv-json-fallback",
+                "last_modified_at": "2026-12-03 03:50:00",
+                "summary": "{\"initial_query\":\"create curl for this api\",\"title\":\"\",\"initial_working_directory\":\"/tmp/api\"}",
+                "run_id": null,
+                "working_directory": null,
+                "output_status": "\"Completed\"",
+                "model_id": "gemini-4-hydrogen-xhigh",
+                "coding_model_id": "",
+                "start_ts": "2026-12-03 03:49:00"
+            },
+            {
+                "conversation_id": "conv-plain",
+                "last_modified_at": "2026-12-03 03:40:00",
+                "summary": "Plain Legacy Title",
+                "run_id": null,
+                "working_directory": "/tmp/legacy",
+                "output_status": "\"Completed\"",
+                "model_id": "gemini-4-hydrogen-xhigh",
+                "coding_model_id": "",
+                "start_ts": "2026-12-03 03:39:00"
+            }
+        ]"#;
+        let out = SessionMonitor::merge_warp_sessions(sql_json, &[], true, false, 0);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].title.as_deref(), Some("Analyze Phonebox Repo and ADB Devices"));
+        assert_eq!(out[0].name, "Analyze Phonebox Repo and ADB Devices");
+        assert_eq!(out[0].project, "phonebox-agent");
+        assert_eq!(out[1].title.as_deref(), Some("create curl for this api"));
+        assert_eq!(out[1].project, "api");
+        assert_eq!(out[2].title.as_deref(), Some("Plain Legacy Title"));
+
+        let masked = SessionMonitor::merge_warp_sessions(sql_json, &[], false, false, 0);
+        assert_eq!(masked[0].title, None);
     }
 }

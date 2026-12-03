@@ -1,0 +1,20 @@
+{
+  "name": "hyperdeck-mobile",
+  "private": true,
+  "version": "0.10.4",
+  "type": "module",
+  "scripts": {
+    "sync": "node scripts/sync-www.mjs",
+    "tauri": "tauri",
+    "android:init": "tauri android init",
+    "android:dev": "tauri android dev",
+    "android:build": "tauri android build",
+    "android:build:aarch64": "tauri android build --target aarch64"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.5.0"
+  }
+}

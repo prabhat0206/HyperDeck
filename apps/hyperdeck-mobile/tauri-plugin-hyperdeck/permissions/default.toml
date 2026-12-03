@@ -1,0 +1,15 @@
+[default]
+description = "Default permissions for HyperDeck mobile native plugin"
+permissions = [
+  "allow-get-connection-state",
+  "allow-get-paired-pcs",
+  "allow-select-pc",
+  "allow-forget-pc",
+  "allow-pair-from-link",
+  "allow-pair-manual",
+  "allow-discover-hosts",
+  "allow-open-bridge-settings",
+  "allow-open-connection-settings",
+  "allow-get-bridge-prefs",
+  "allow-set-bridge-prefs",
+]
