@@ -422,6 +422,7 @@ pub struct OpenClawClient {
     identity: Arc<DeviceIdentity>,
     inner: Arc<Mutex<OpenClawInner>>,
     talk_tx: broadcast::Sender<Value>,
+    chat_tx: broadcast::Sender<Value>,
     wake_tx: Arc<Notify>,
     shutdown: Arc<Notify>,
     stopped: AtomicBool,
@@ -441,6 +442,7 @@ impl OpenClawClient {
         let id_path = paths.local_dir.join("openclaw_device_identity.json");
         let identity = DeviceIdentity::load_or_create(id_path);
         let (talk_tx, _) = broadcast::channel(256);
+        let (chat_tx, _) = broadcast::channel(256);
         Arc::new(Self {
             config,
             approvals,
@@ -449,6 +451,7 @@ impl OpenClawClient {
             identity,
             inner: Arc::new(Mutex::new(OpenClawInner::default())),
             talk_tx,
+            chat_tx,
             wake_tx: Arc::new(Notify::new()),
             shutdown: Arc::new(Notify::new()),
             stopped: AtomicBool::new(false),
@@ -490,6 +493,45 @@ impl OpenClawClient {
 
     pub fn subscribe_talk_events(&self) -> broadcast::Receiver<Value> {
         self.talk_tx.subscribe()
+    }
+
+    pub fn subscribe_chat_events(&self) -> broadcast::Receiver<Value> {
+        self.chat_tx.subscribe()
+    }
+
+    pub fn extract_chat_message_text(msg: &Value) -> String {
+        let Some(obj) = msg.as_object() else {
+            return String::new();
+        };
+        if let Some(t) = obj.get("text").and_then(|v| v.as_str()) {
+            return t.trim().to_string();
+        }
+        if let Some(c) = obj.get("content") {
+            if let Some(s) = c.as_str() {
+                return s.trim().to_string();
+            }
+            if let Some(arr) = c.as_array() {
+                let mut parts = Vec::new();
+                for block in arr {
+                    if let Some(s) = block.as_str() {
+                        if !s.trim().is_empty() {
+                            parts.push(s.trim().to_string());
+                        }
+                    } else if let Some(bobj) = block.as_object() {
+                        let btype = bobj.get("type").and_then(|v| v.as_str()).unwrap_or("text");
+                        if btype == "text" || btype == "output_text" || btype == "input_text" {
+                            if let Some(txt) = bobj.get("text").and_then(|v| v.as_str()) {
+                                if !txt.trim().is_empty() {
+                                    parts.push(txt.trim().to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                return parts.join("\n\n").trim().to_string();
+            }
+        }
+        String::new()
     }
 
     pub fn spawn(self: Arc<Self>) -> JoinHandle<()> {
@@ -937,6 +979,18 @@ impl OpenClawClient {
                         self.handle_session_message(&payload);
                     }
                     "chat" => {
+                        let st = payload.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                        if st != "delta" {
+                            tracing::info!(
+                                "openclaw chat event: state={} runId={:?} sessionKey={:?} hasMsg={} err={:?}",
+                                st,
+                                payload.get("runId").and_then(|v| v.as_str()),
+                                payload.get("sessionKey").and_then(|v| v.as_str()),
+                                payload.get("message").is_some(),
+                                payload.get("errorMessage").and_then(|v| v.as_str()),
+                            );
+                        }
+                        let _ = self.chat_tx.send(payload.clone());
                         self.handle_chat_event(&payload);
                     }
                     "exec.approval.requested" => {

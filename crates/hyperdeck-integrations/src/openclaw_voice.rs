@@ -5,7 +5,7 @@ use hyperdeck_core::paths::now_unix_ms;
 use hyperdeck_core::push::PushStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,6 +24,8 @@ const PCM_24K_BYTES_PER_SEC: usize = 48_000;
 const CHUNK_20MS_BYTES: usize = 960;
 const MAX_UPLINK_QUEUE_FRAMES: usize = 64;
 const MAX_VOICE_TURNS: usize = 60;
+const THINKING_TIMEOUT_SECS: u64 = 20;
+const CONSULT_TIMEOUT_SECS: u64 = 120;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +80,8 @@ struct ActiveSession {
 
 struct VoiceInner {
     state: String, // "idle" | "connecting" | "listening" | "thinking" | "speaking" | "error"
+    working: bool,
+    thinking_epoch: u64,
     last_error: Option<String>,
     muted: bool,
     mic_level: f32,
@@ -94,6 +98,7 @@ pub struct OpenClawVoiceEngine {
     openclaw: Arc<OpenClawClient>,
     push: PushStore,
     inner: Arc<Mutex<VoiceInner>>,
+    tool_calls: Mutex<HashMap<String, Arc<Notify>>>,
     ws_tx: broadcast::Sender<VoiceWsOut>,
     speech_cancel: Arc<AtomicBool>,
     last_barge_in_ms: AtomicI64,
@@ -109,6 +114,8 @@ impl OpenClawVoiceEngine {
             push,
             inner: Arc::new(Mutex::new(VoiceInner {
                 state: "idle".to_string(),
+                working: false,
+                thinking_epoch: 0,
                 last_error: None,
                 muted: false,
                 mic_level: 0.0,
@@ -119,6 +126,7 @@ impl OpenClawVoiceEngine {
                 #[cfg(target_os = "macos")]
                 mac_player: None,
             })),
+            tool_calls: Mutex::new(HashMap::new()),
             ws_tx,
             speech_cancel: Arc::new(AtomicBool::new(false)),
             last_barge_in_ms: AtomicI64::new(0),
@@ -152,6 +160,7 @@ impl OpenClawVoiceEngine {
             "enabled": cfg.enabled && cfg.voice.enabled,
             "connected": self.openclaw.is_connected(),
             "state": g.state,
+            "working": g.working,
             "lastError": g.last_error,
             "muted": g.muted,
             "micLevel": g.mic_level,
@@ -205,7 +214,7 @@ impl OpenClawVoiceEngine {
         if !cfg.enabled || !cfg.voice.enabled {
             return Err("OpenClaw voice is turned off in Settings".to_string());
         }
-        self.stop_session(Some("detach")).await.ok();
+        self.stop_session_inner(Some("detach"), false).await.ok();
 
         let requested_mode = opts
             .mode
@@ -647,13 +656,129 @@ impl OpenClawVoiceEngine {
                 }
                 return;
             }
+            "mark" => {
+                if let Some(mark_name) = payload
+                    .get("markName")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                {
+                    let sid_opt = {
+                        let g = self.inner.lock().unwrap();
+                        g.active
+                            .as_ref()
+                            .filter(|a| a.gateway_session)
+                            .map(|a| a.session_id.clone())
+                    };
+                    if let Some(sid) = sid_opt {
+                        let oc = Arc::clone(&self.openclaw);
+                        tokio::spawn(async move {
+                            let _ = oc
+                                .rpc(
+                                    "talk.session.acknowledgeMark",
+                                    json!({ "sessionId": sid, "markName": mark_name }),
+                                    Duration::from_secs(4),
+                                )
+                                .await;
+                        });
+                    }
+                }
+                return;
+            }
+            "toolCall" => {
+                let call_id = payload
+                    .get("callId")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let tool_name = payload
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                if let (Some(call_id), Some(tool_name)) = (call_id, tool_name) {
+                    let args = payload.get("args").cloned().unwrap_or_else(|| json!({}));
+                    let forced = payload.get("forced").and_then(|v| v.as_bool()) == Some(true);
+                    tracing::info!(
+                        "openclaw voice relay toolCall: callId={} name={} forced={} args={}",
+                        call_id,
+                        tool_name,
+                        forced,
+                        args
+                    );
+                    self.spawn_relay_tool_call(call_id, tool_name, args, forced);
+                }
+                return;
+            }
+            "toolCallCancelled" => {
+                if let Some(cid) = payload
+                    .get("callId")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    tracing::info!("openclaw voice relay toolCallCancelled: callId={}", cid);
+                    self.cancel_relay_tool_call(cid);
+                }
+                return;
+            }
+            "toolResult" => {
+                tracing::info!("openclaw voice relay toolResult event: {}", payload);
+                let te_type = payload
+                    .get("talkEvent")
+                    .and_then(|t| t.get("type"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let te_final = payload
+                    .get("talkEvent")
+                    .and_then(|t| t.get("final"))
+                    .and_then(|v| v.as_bool());
+                let is_final = te_type != "tool.progress" && !(te_type == "tool.result" && te_final == Some(false));
+                if is_final {
+                    if let Some(cid) = payload
+                        .get("callId")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        self.cancel_relay_tool_call(cid);
+                    }
+                }
+            }
             "clear" => {
+                let is_turn_cancelled = payload
+                    .get("talkEvent")
+                    .and_then(|t| t.get("type"))
+                    .and_then(|v| v.as_str())
+                    == Some("turn.cancelled");
+                if is_turn_cancelled {
+                    self.cancel_all_relay_tool_calls();
+                }
+                {
+                    let mut g = self.inner.lock().unwrap();
+                    if let Some(ref mut a) = g.active {
+                        a.active_turn_id = None;
+                    }
+                    if is_turn_cancelled && g.active.is_some() {
+                        g.state = "listening".to_string();
+                        g.working = false;
+                        g.output_level = 0.0;
+                        g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
+                    }
+                }
+                if is_turn_cancelled {
+                    self.broadcast_state_event("voice.state", None);
+                }
                 let _ = self.ws_tx.send(VoiceWsOut::Json(
                     json!({ "type": "clear", "reason": payload.get("reason") }).to_string(),
                 ));
                 return;
             }
             "close" => {
+                self.cancel_all_relay_tool_calls();
                 let reason = payload
                     .get("reason")
                     .and_then(|v| v.as_str())
@@ -661,6 +786,8 @@ impl OpenClawVoiceEngine {
                     .to_string();
                 let mut g = self.inner.lock().unwrap();
                 g.state = "idle".to_string();
+                g.working = false;
+                g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
                 g.active = None;
                 drop(g);
                 self.broadcast_state_event("session.closed", Some(json!({ "reason": reason })));
@@ -688,6 +815,7 @@ impl OpenClawVoiceEngine {
 
         let mut auto_utterance: Option<String> = None;
         let mut should_barge_in = false;
+        let mut watch_thinking: Option<(u64, u64)> = None;
         let cfg_voice = self.config.get().open_claw.voice;
 
         {
@@ -696,13 +824,19 @@ impl OpenClawVoiceEngine {
             match ttype {
                 "session.ready" | "session.started" => {
                     g.state = "listening".to_string();
+                    g.working = false;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
                 }
                 "session.closed" => {
                     g.state = "idle".to_string();
+                    g.working = false;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
                     g.active = None;
                 }
                 "session.error" => {
                     g.state = "error".to_string();
+                    g.working = false;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
                     g.last_error = p
                         .get("message")
                         .or_else(|| p.get("error"))
@@ -718,10 +852,14 @@ impl OpenClawVoiceEngine {
                         should_barge_in = true;
                     }
                     g.state = "listening".to_string();
+                    g.working = false;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
                 }
                 "turn.ended" | "turn.cancelled" => {
                     g.state = "listening".to_string();
+                    g.working = false;
                     g.output_level = 0.0;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
                 }
                 "transcript.delta" => {
                     if was_speaking && cfg_voice.vad_barge_in && cfg_voice.interrupt_on_speech {
@@ -732,18 +870,23 @@ impl OpenClawVoiceEngine {
                     }
                 }
                 "transcript.done" => {
-                    if !text.is_empty() {
-                        Self::upsert_turn(&mut g.turns, "user", &text, turn_id.as_deref(), false, false);
+                    let clean_text = text.trim();
+                    if !clean_text.is_empty() {
+                        Self::upsert_turn(&mut g.turns, "user", clean_text, turn_id.as_deref(), false, false);
                         if stt_tts_auto_send {
-                            auto_utterance = Some(text.clone());
+                            auto_utterance = Some(clean_text.to_string());
+                        } else {
+                            g.state = "thinking".to_string();
+                            g.working = false;
+                            g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
+                            watch_thinking = Some((g.thinking_epoch, THINKING_TIMEOUT_SECS));
                         }
-                    }
-                    if !stt_tts_auto_send {
-                        g.state = "thinking".to_string();
                     }
                 }
                 "output.text.delta" => {
                     g.state = "speaking".to_string();
+                    g.working = false;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
                     if !text.is_empty() {
                         Self::upsert_turn(&mut g.turns, "assistant", &text, turn_id.as_deref(), true, true);
                     }
@@ -752,28 +895,73 @@ impl OpenClawVoiceEngine {
                     if !text.is_empty() {
                         Self::upsert_turn(&mut g.turns, "assistant", &text, turn_id.as_deref(), false, false);
                     }
+                    if g.state == "thinking" {
+                        g.state = if g.active.is_some() {
+                            "listening".to_string()
+                        } else {
+                            "idle".to_string()
+                        };
+                        g.working = false;
+                        g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
+                    }
                 }
                 "output.audio.started" => {
                     g.state = "speaking".to_string();
+                    g.working = false;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
                 }
                 "output.audio.done" => {
                     g.state = "listening".to_string();
+                    g.working = false;
                     g.output_level = 0.0;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
                 }
-                "tool.call" | "tool.progress" | "tool.result" | "tool.error" => {
-                    let tool_name = p
-                        .get("name")
-                        .or_else(|| p.get("tool"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("tool");
-                    let summary = format!("{}: {}", ttype, tool_name);
-                    Self::upsert_turn(&mut g.turns, "tool", &summary, turn_id.as_deref(), false, false);
+                "tool.progress" if Self::is_settled_agent_control(p) => {
+                    // The gateway echoes a client steer as `tool.progress` for `openclaw_agent_control`
+                    // even when nothing was steered; that is a finished control result, not agent work.
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
+                }
+                "tool.call" | "tool.progress" => {
+                    g.working = true;
+                    if g.state == "listening" {
+                        g.state = "thinking".to_string();
+                    }
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
+                    if g.state == "thinking" {
+                        watch_thinking = Some((g.thinking_epoch, CONSULT_TIMEOUT_SECS + 10));
+                    }
+                }
+                "tool.result" => {
+                    g.working = false;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
+                    if g.state == "thinking" {
+                        watch_thinking = Some((g.thinking_epoch, THINKING_TIMEOUT_SECS));
+                    }
+                }
+                "tool.error" => {
+                    g.working = false;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
+                    if g.state == "thinking" {
+                        g.state = if g.active.is_some() {
+                            "listening".to_string()
+                        } else {
+                            "idle".to_string()
+                        };
+                    }
                 }
                 _ => {}
             }
         }
 
-        self.broadcast_state_event(ttype, Some(te.clone()));
+        if let Some((ep, secs)) = watch_thinking {
+            self.arm_thinking_watchdog(ep, secs);
+        }
+
+        if matches!(ttype, "tool.call" | "tool.progress" | "tool.result" | "tool.error") {
+            self.broadcast_state_event("voice.state", None);
+        } else if ttype != "input.audio.delta" {
+            self.broadcast_state_event(ttype, Some(te.clone()));
+        }
 
         if should_barge_in {
             let now = now_unix_ms();
@@ -880,6 +1068,8 @@ impl OpenClawVoiceEngine {
             if g.state == "speaking" || g.state == "thinking" {
                 g.state = "listening".to_string();
             }
+            g.working = false;
+            g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
             g.output_level = 0.0;
             #[cfg(target_os = "macos")]
             if let Some(p) = g.mac_player.take() {
@@ -919,7 +1109,7 @@ impl OpenClawVoiceEngine {
         Ok(self.status())
     }
 
-    pub async fn steer(&self, text: &str, mode: Option<&str>) -> Result<Value, String> {
+    pub async fn steer(self: &Arc<Self>, text: &str, mode: Option<&str>) -> Result<Value, String> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return Err("steer text is required".to_string());
@@ -951,12 +1141,38 @@ impl OpenClawVoiceEngine {
             {
                 params.insert("mode".to_string(), json!(m));
             }
-            return self
+            let plain_prompt = mode.map(str::trim).filter(|m| !m.is_empty()).is_none();
+            let res = match self
                 .openclaw
                 .rpc("talk.session.steer", Value::Object(params), Duration::from_secs(8))
-                .await;
+                .await
+            {
+                Ok(res) => res,
+                // The relay rejects steering until `session.ready`; a prompt typed right after Start must
+                // still be answered rather than dropped.
+                Err(e) if plain_prompt => {
+                    tracing::warn!("openclaw voice steer failed ({}), sending typed prompt as an utterance", e);
+                    return self.send_utterance_to(Some(&sess_key), trimmed, true).await;
+                }
+                Err(e) => return Err(e),
+            };
+            // `talk.session.steer` only controls an in-flight agent run; it never reaches the realtime
+            // model as a user turn. With nothing running the gateway answers `no_active_run`, so a typed
+            // prompt would be dropped silently. Ask the agent directly and speak its reply instead.
+            let no_active_run = res.get("ok").and_then(|v| v.as_bool()) == Some(false)
+                && res.get("reason").and_then(|v| v.as_str()) == Some("no_active_run");
+            if no_active_run && plain_prompt {
+                tracing::info!("openclaw voice steer: no active run, sending typed prompt as an utterance");
+                return self.send_utterance_to(Some(&sess_key), trimmed, true).await;
+            }
+            return Ok(res);
         }
 
+        // No live relay session (for example the server restarted under a stale client): a plain typed
+        // prompt still deserves a spoken answer; explicit control modes keep the old chat-only behaviour.
+        if mode.map(str::trim).filter(|m| !m.is_empty()).is_none() {
+            return self.send_utterance_to(Some(&sess_key), trimmed, true).await;
+        }
         self.openclaw.chat_send(&sess_key, trimmed, None).await
     }
 
@@ -1010,7 +1226,9 @@ impl OpenClawVoiceEngine {
             let sk = session_key.clone();
             tokio::spawn(async move {
                 let mut reply_text: Option<String> = None;
-                for _ in 0..90 {
+                // Agent consults routinely take over a minute, so wait up to the consult timeout.
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(CONSULT_TIMEOUT_SECS);
+                while tokio::time::Instant::now() < deadline {
                     if let Some(msg) = me.openclaw.latest_assistant_message_since(&sk, started_ms) {
                         reply_text = Some(msg);
                         break;
@@ -1162,17 +1380,28 @@ impl OpenClawVoiceEngine {
             peak = peak.max((s as f32 / 32768.0).abs());
         }
 
-        let target = {
+        let (target, became_speaking) = {
             let mut g = self.inner.lock().unwrap();
             g.output_level = peak;
             if g.muted {
                 return;
             }
-            g.active
+            let transitioned = g.active.is_some() && g.state != "speaking";
+            if transitioned {
+                g.state = "speaking".to_string();
+                g.working = false;
+                g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
+            }
+            let tgt = g
+                .active
                 .as_ref()
                 .map(|a| a.playback_target.clone())
-                .unwrap_or_else(|| g.playback_target.clone())
+                .unwrap_or_else(|| g.playback_target.clone());
+            (tgt, transitioned)
         };
+        if became_speaking {
+            self.broadcast_state_event("output.audio.started", None);
+        }
 
         if target == "phone" || target == "both" {
             let pcm_for_phone = if sample_rate_hz == 24_000 {
@@ -1205,10 +1434,21 @@ impl OpenClawVoiceEngine {
     }
 
     pub async fn stop_session(&self, disposition: Option<&str>) -> Result<Value, String> {
+        self.stop_session_inner(disposition, true).await
+    }
+
+    async fn stop_session_inner(
+        &self,
+        disposition: Option<&str>,
+        broadcast_closed: bool,
+    ) -> Result<Value, String> {
         self.speech_cancel.store(true, Ordering::Release);
+        self.cancel_all_relay_tool_calls();
         let active = {
             let mut g = self.inner.lock().unwrap();
             g.state = "idle".to_string();
+            g.working = false;
+            g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
             g.mic_level = 0.0;
             g.output_level = 0.0;
             #[cfg(target_os = "macos")]
@@ -1243,8 +1483,395 @@ impl OpenClawVoiceEngine {
                     .await;
             }
         }
-        self.broadcast_state_event("session.closed", None);
+        if broadcast_closed {
+            self.broadcast_state_event("session.closed", None);
+        }
         Ok(self.status())
+    }
+
+    fn cancel_relay_tool_call(&self, call_id: &str) {
+        if let Some(notify) = self.tool_calls.lock().unwrap().remove(call_id) {
+            notify.notify_waiters();
+        }
+    }
+
+    fn cancel_all_relay_tool_calls(&self) {
+        let map = std::mem::take(&mut *self.tool_calls.lock().unwrap());
+        for (_, notify) in map {
+            notify.notify_waiters();
+        }
+    }
+
+    fn spawn_relay_tool_call(
+        self: &Arc<Self>,
+        call_id: String,
+        tool_name: String,
+        args: Value,
+        forced: bool,
+    ) {
+        let (sid, relay_sid, session_key, sess_cancel, ep) = {
+            let mut g = self.inner.lock().unwrap();
+            let (sid, relay_sid, session_key, sess_cancel) = match g.active.as_ref() {
+                Some(a) if a.gateway_session => (
+                    a.session_id.clone(),
+                    a.relay_session_id
+                        .clone()
+                        .unwrap_or_else(|| a.session_id.clone()),
+                    a.session_key.clone(),
+                    a.cancel_notify.clone(),
+                ),
+                _ => return,
+            };
+            g.working = true;
+            if g.state == "listening" {
+                g.state = "thinking".to_string();
+            }
+            g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
+            (sid, relay_sid, session_key, sess_cancel, g.thinking_epoch)
+        };
+        self.arm_thinking_watchdog(ep, CONSULT_TIMEOUT_SECS + 10);
+        self.broadcast_state_event("voice.state", None);
+
+        let call_cancel = Arc::new(Notify::new());
+        if let Some(prev) = self
+            .tool_calls
+            .lock()
+            .unwrap()
+            .insert(call_id.clone(), call_cancel.clone())
+        {
+            prev.notify_waiters();
+        }
+
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            me.run_relay_tool_call(
+                sid,
+                relay_sid,
+                session_key,
+                call_id,
+                tool_name,
+                args,
+                forced,
+                call_cancel,
+                sess_cancel,
+            )
+            .await;
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_relay_tool_call(
+        self: &Arc<Self>,
+        session_id: String,
+        relay_session_id: String,
+        session_key: String,
+        call_id: String,
+        tool_name: String,
+        args: Value,
+        forced: bool,
+        call_cancel: Arc<Notify>,
+        sess_cancel: Arc<Notify>,
+    ) {
+        let submit_result = |result: Value, options: Option<Value>| {
+            let oc = Arc::clone(&self.openclaw);
+            let sid = session_id.clone();
+            let cid = call_id.clone();
+            async move {
+                let mut params = Map::new();
+                params.insert("sessionId".to_string(), json!(sid));
+                params.insert("callId".to_string(), json!(cid));
+                params.insert("result".to_string(), result);
+                if let Some(opt) = options {
+                    params.insert("options".to_string(), opt);
+                }
+                let res = oc
+                    .rpc(
+                        "talk.session.submitToolResult",
+                        Value::Object(params),
+                        Duration::from_secs(10),
+                    )
+                    .await;
+                if let Err(ref e) = res {
+                    tracing::warn!("openclaw voice relay submitToolResult failed (callId={}): {}", cid, e);
+                } else {
+                    tracing::info!("openclaw voice relay submitToolResult ok (callId={})", cid);
+                }
+            }
+        };
+
+        if tool_name == "openclaw_agent_control" {
+            let text_val = extract_control_text(&args);
+            let mode_val = args
+                .get("mode")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| matches!(*s, "status" | "steer" | "cancel" | "followup"));
+            let res = if let Some(txt) = text_val {
+                let mut params = Map::new();
+                params.insert("sessionId".to_string(), json!(session_id));
+                params.insert("sessionKey".to_string(), json!(session_key));
+                params.insert("text".to_string(), json!(txt));
+                if let Some(m) = mode_val {
+                    params.insert("mode".to_string(), json!(m));
+                }
+                self.openclaw
+                    .rpc("talk.session.steer", Value::Object(params), Duration::from_secs(12))
+                    .await
+            } else {
+                Err("text required".to_string())
+            };
+            let is_active = self.tool_calls.lock().unwrap().contains_key(&call_id);
+            if is_active {
+                match res {
+                    Ok(v) => submit_result(v, None).await,
+                    Err(e) => submit_result(json!({ "error": e }), None).await,
+                }
+            }
+            self.finish_relay_tool_call(&call_id);
+            return;
+        }
+
+        if tool_name != "openclaw_agent_consult" {
+            submit_result(
+                json!({ "error": format!("Tool \"{}\" not available in HyperDeck Talk", tool_name) }),
+                None,
+            )
+            .await;
+            self.finish_relay_tool_call(&call_id);
+            return;
+        }
+
+        if forced {
+            submit_result(
+                json!({
+                    "status": "working",
+                    "tool": "openclaw_agent_consult",
+                    "message": "Tell the person briefly that you are checking, then wait for the final OpenClaw result before answering with the actual result."
+                }),
+                Some(json!({ "willContinue": true })),
+            )
+            .await;
+            if !self.tool_calls.lock().unwrap().contains_key(&call_id) {
+                return;
+            }
+        }
+
+        let parsed_args = match args {
+            Value::String(ref s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!({})),
+            other => other,
+        };
+
+        let mut chat_rx = self.openclaw.subscribe_chat_events();
+        let tool_req = json!({
+            "sessionKey": session_key,
+            "voiceSessionId": relay_session_id,
+            "relaySessionId": relay_session_id,
+            "callId": call_id,
+            "name": "openclaw_agent_consult",
+            "args": parsed_args,
+        });
+
+        let call_res = tokio::select! {
+            _ = call_cancel.notified() => Err("cancelled".to_string()),
+            _ = sess_cancel.notified() => Err("cancelled".to_string()),
+            r = self.openclaw.rpc("talk.client.toolCall", tool_req, Duration::from_secs(30)) => r,
+        };
+
+        let run_id = match call_res {
+            Ok(v) => {
+                tracing::info!("openclaw voice relay talk.client.toolCall ack (callId={}): {}", call_id, v);
+                v.get("runId")
+                    .and_then(|r| r.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            }
+            Err(e) => {
+                tracing::warn!("openclaw voice relay talk.client.toolCall err (callId={}): {}", call_id, e);
+                if e != "cancelled" && self.tool_calls.lock().unwrap().contains_key(&call_id) {
+                    submit_result(json!({ "error": e }), None).await;
+                }
+                self.finish_relay_tool_call(&call_id);
+                return;
+            }
+        };
+
+        let Some(run_id) = run_id else {
+            if self.tool_calls.lock().unwrap().contains_key(&call_id) {
+                submit_result(json!({ "error": "talk.client.toolCall missing runId" }), None).await;
+            }
+            self.finish_relay_tool_call(&call_id);
+            return;
+        };
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(CONSULT_TIMEOUT_SECS);
+        let mut grace_deadline: Option<tokio::time::Instant> = None;
+        let outcome: Result<String, String> = loop {
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                break Err("OpenClaw tool call timed out".to_string());
+            }
+            if let Some(gd) = grace_deadline {
+                if now >= gd {
+                    break Ok("OpenClaw finished with no text.".to_string());
+                }
+            }
+            let mut remaining = (deadline - now).min(Duration::from_secs(20));
+            if let Some(gd) = grace_deadline {
+                remaining = remaining.min(gd - now);
+            }
+            tokio::select! {
+                _ = call_cancel.notified() => break Err("cancelled".to_string()),
+                _ = sess_cancel.notified() => break Err("cancelled".to_string()),
+                recv = tokio::time::timeout(remaining, chat_rx.recv()) => {
+                    match recv {
+                        Ok(Ok(payload)) => {
+                            if payload.get("runId").and_then(|v| v.as_str()) != Some(run_id.as_str()) {
+                                continue;
+                            }
+                            let st = payload.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                            match st {
+                                "final" => {
+                                    let txt = payload
+                                        .get("message")
+                                        .map(OpenClawClient::extract_chat_message_text)
+                                        .unwrap_or_default();
+                                    if !txt.is_empty() {
+                                        break Ok(txt);
+                                    }
+                                    if grace_deadline.is_none() {
+                                        if let Ok(w) = self
+                                            .openclaw
+                                            .rpc("agent.wait", json!({ "runId": run_id, "timeoutMs": 5000 }), Duration::from_secs(7))
+                                            .await
+                                        {
+                                            if let Some(err) = check_agent_wait_error(&w) {
+                                                break Err(err);
+                                            }
+                                        }
+                                        grace_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(600));
+                                    }
+                                }
+                                "aborted" => {
+                                    let msg = payload
+                                        .get("errorMessage")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("OpenClaw tool call aborted");
+                                    break Err(msg.to_string());
+                                }
+                                "error" => {
+                                    let msg = payload
+                                        .get("errorMessage")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("OpenClaw tool call failed");
+                                    break Err(msg.to_string());
+                                }
+                                _ => {}
+                            }
+                        }
+                        Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
+                            break Err("OpenClaw chat stream closed".to_string());
+                        }
+                        Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) | Err(_) => {
+                            if grace_deadline.is_some() {
+                                break Ok("OpenClaw finished with no text.".to_string());
+                            }
+                            // Poll agent.wait if chat stream lagged or paused
+                            if let Ok(w) = self
+                                .openclaw
+                                .rpc("agent.wait", json!({ "runId": run_id, "timeoutMs": 5000 }), Duration::from_secs(7))
+                                .await
+                            {
+                                if let Some(err) = check_agent_wait_error(&w) {
+                                    break Err(err);
+                                }
+                                let wst = w.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                                tracing::info!("openclaw voice relay agent.wait (runId={}): {}", run_id, w);
+                                if wst != "timeout" && !wst.is_empty() {
+                                    if let Some(txt) = w
+                                        .get("message")
+                                        .map(OpenClawClient::extract_chat_message_text)
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        break Ok(txt);
+                                    }
+                                    grace_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(600));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        let still_active = self.tool_calls.lock().unwrap().contains_key(&call_id);
+        tracing::info!(
+            "openclaw voice relay tool outcome (callId={}, runId={}, active={}): {:?}",
+            call_id,
+            run_id,
+            still_active,
+            outcome.as_ref().map(|s| s.chars().take(120).collect::<String>())
+        );
+        if still_active {
+            match outcome {
+                Ok(text) => submit_result(json!({ "result": text }), None).await,
+                Err(e) if e != "cancelled" => submit_result(json!({ "error": e }), None).await,
+                Err(_) => {}
+            }
+        }
+        self.finish_relay_tool_call(&call_id);
+    }
+
+    fn finish_relay_tool_call(&self, call_id: &str) {
+        let empty = {
+            let mut map = self.tool_calls.lock().unwrap();
+            map.remove(call_id);
+            map.is_empty()
+        };
+        if empty {
+            let mut g = self.inner.lock().unwrap();
+            if g.working {
+                g.working = false;
+                drop(g);
+                self.broadcast_state_event("voice.state", None);
+            }
+        }
+    }
+
+    /// True for an `openclaw_agent_control` progress event whose result shows no agent run was started
+    /// or steered (for example `no_active_run`), so it must not leave the session looking busy.
+    fn is_settled_agent_control(payload: &Value) -> bool {
+        if payload.get("name").and_then(|v| v.as_str()) != Some("openclaw_agent_control") {
+            return false;
+        }
+        let result = payload.get("result").unwrap_or(&Value::Null);
+        result.get("ok").and_then(|v| v.as_bool()) == Some(false)
+            || result.get("active").and_then(|v| v.as_bool()) == Some(false)
+    }
+
+    fn arm_thinking_watchdog(self: &Arc<Self>, epoch: u64, timeout_secs: u64) {
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(timeout_secs)).await;
+            let recovered = {
+                let mut g = me.inner.lock().unwrap();
+                if g.state == "thinking" && g.thinking_epoch == epoch {
+                    g.working = false;
+                    g.thinking_epoch = g.thinking_epoch.wrapping_add(1);
+                    g.state = if g.active.is_some() {
+                        "listening".to_string()
+                    } else {
+                        "idle".to_string()
+                    };
+                    true
+                } else {
+                    false
+                }
+            };
+            if recovered {
+                me.broadcast_state_event("voice.state", None);
+            }
+        });
     }
 
     pub fn broadcast_state_event(&self, event: &str, data: Option<Value>) {
@@ -1359,6 +1986,59 @@ fn decode_tts_payload_to_pcm24k(res: &Value) -> Option<Vec<u8>> {
     None
 }
 
+fn extract_control_text(args: &Value) -> Option<String> {
+    if let Some(s) = args.as_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+            if let Some(found) = extract_control_text(&parsed) {
+                return Some(found);
+            }
+        }
+        return Some(trimmed.to_string());
+    }
+    let obj = args.as_object()?;
+    for key in ["text", "message", "request", "query"] {
+        if let Some(s) = obj
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(s.to_string());
+        }
+    }
+    None
+}
+
+fn check_agent_wait_error(w: &Value) -> Option<String> {
+    let st = w.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    let err_txt = w
+        .get("error")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if st == "error" {
+        return Some(err_txt.unwrap_or_else(|| "OpenClaw tool call failed".to_string()));
+    }
+    if st == "timeout" {
+        let has_terminal_meta = err_txt.is_some()
+            || w.get("endedAt").is_some_and(|v| !v.is_null())
+            || w.get("aborted").and_then(|v| v.as_bool()) == Some(true)
+            || w.get("yielded").and_then(|v| v.as_bool()) == Some(true)
+            || w.get("stopReason")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.trim().is_empty());
+        if has_terminal_meta {
+            return Some(err_txt.unwrap_or_else(|| "OpenClaw tool call timed out".to_string()));
+        }
+    }
+    None
+}
+
 // Keep unused VecDeque lint quiet if unused on non-macos
 #[allow(dead_code)]
 fn _unused_placeholder(_: VecDeque<u8>) {}
@@ -1366,6 +2046,24 @@ fn _unused_placeholder(_: VecDeque<u8>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_control_progress_without_a_run_is_settled() {
+        let no_run = json!({
+            "name": "openclaw_agent_control",
+            "result": { "ok": false, "mode": "steer", "active": false, "reason": "no_active_run" }
+        });
+        assert!(OpenClawVoiceEngine::is_settled_agent_control(&no_run));
+
+        let steered = json!({
+            "name": "openclaw_agent_control",
+            "result": { "ok": true, "mode": "steer", "active": true, "queued": true }
+        });
+        assert!(!OpenClawVoiceEngine::is_settled_agent_control(&steered));
+
+        let consult = json!({ "name": "openclaw_agent_consult", "result": { "ok": false } });
+        assert!(!OpenClawVoiceEngine::is_settled_agent_control(&consult));
+    }
     use hyperdeck_core::paths::AppPaths;
     use hyperdeck_core::traits::IdleSecondsProvider;
     use tokio::net::TcpListener;
@@ -1587,6 +2285,15 @@ mod tests {
             })
             .await
             .unwrap();
+        let mut saw_spurious_closed = false;
+        while let Ok(ev) = ws_rx.try_recv() {
+            if let VoiceWsOut::Json(txt) = ev {
+                if txt.contains("\"session.closed\"") {
+                    saw_spurious_closed = true;
+                }
+            }
+        }
+        assert!(!saw_spurious_closed, "start_session must not emit session.closed");
         voice.push_pcm16_audio(&vec![42u8; 960]).unwrap();
 
         let mut got_audio = false;
@@ -1608,6 +2315,289 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), saw_cancel.notified())
             .await
             .unwrap();
+
+        voice.stop_session(Some("abort")).await.unwrap();
+        oc.stop();
+        let _ = h.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn thinking_recovers_and_hides_tool_names() {
+        let dir = std::env::temp_dir().join(format!("hd_oc_think_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = AppPaths {
+            config_dir: dir.clone(),
+            local_dir: dir.clone(),
+            config_path: dir.join("config.json"),
+            log_path: dir.join("agent.log"),
+            install_dir: dir.join("app"),
+        };
+        let cfg_store = ConfigStore::new(paths.config_path.clone());
+        let push = PushStore::new(paths.data_path());
+        let approvals = crate::approvals::ApprovalStore::new(push.clone());
+        let oc = OpenClawClient::new(&paths, cfg_store.clone(), approvals, push.clone(), Arc::new(FixedIdle));
+        let voice = OpenClawVoiceEngine::new(cfg_store, oc, push);
+
+        {
+            let mut g = voice.inner.lock().unwrap();
+            g.state = "listening".to_string();
+        }
+
+        // Empty transcript must not lock into thinking
+        voice
+            .handle_talk_event(
+                &json!({ "talkEvent": { "type": "transcript.done", "payload": { "text": "   " } } }),
+                24_000,
+                false,
+            )
+            .await;
+        assert_eq!(voice.status()["state"], "listening");
+
+        // Tool calls set working=true without exposing raw tool names in turns
+        voice
+            .handle_talk_event(
+                &json!({ "talkEvent": { "type": "tool.call", "turnId": "t1", "payload": { "name": "openclaw_agent_consult" } } }),
+                24_000,
+                false,
+            )
+            .await;
+        assert_eq!(voice.status()["state"], "thinking");
+        assert_eq!(voice.status()["working"], true);
+        assert!(voice.status()["turns"].as_array().unwrap().is_empty());
+
+        // Tool error recovers cleanly back out of thinking
+        voice
+            .handle_talk_event(
+                &json!({ "talkEvent": { "type": "tool.error", "turnId": "t1", "payload": { "name": "openclaw_agent_consult" } } }),
+                24_000,
+                false,
+            )
+            .await;
+        assert_eq!(voice.status()["working"], false);
+        assert_ne!(voice.status()["state"], "thinking");
+
+        // Text-only response (output.text.done without audio) exits thinking cleanly
+        voice
+            .handle_talk_event(
+                &json!({ "talkEvent": { "type": "transcript.done", "turnId": "t2", "payload": { "text": "Hello" } } }),
+                24_000,
+                false,
+            )
+            .await;
+        assert_eq!(voice.status()["state"], "thinking");
+        voice
+            .handle_talk_event(
+                &json!({ "talkEvent": { "type": "output.text.done", "turnId": "t2", "payload": { "text": "Hi!" } } }),
+                24_000,
+                false,
+            )
+            .await;
+        assert_ne!(voice.status()["state"], "thinking");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn relay_tool_call_runs_consult_and_submits_tool_result() {
+        let dir = std::env::temp_dir().join(format!("hd_oc_tool_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = AppPaths {
+            config_dir: dir.clone(),
+            local_dir: dir.clone(),
+            config_path: dir.join("config.json"),
+            log_path: dir.join("agent.log"),
+            install_dir: dir.join("app"),
+        };
+        let cfg_store = ConfigStore::new(paths.config_path.clone());
+        let push = PushStore::new(paths.data_path());
+        let approvals = crate::approvals::ApprovalStore::new(push.clone());
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let submitted = Arc::new(Mutex::new(None::<Value>));
+        let submitted_srv = submitted.clone();
+        let saw_submit = Arc::new(Notify::new());
+        let saw_submit_srv = saw_submit.clone();
+
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(tcp).await.unwrap();
+            ws.send(WsMessage::Text(
+                json!({
+                    "type": "event",
+                    "event": "connect.challenge",
+                    "payload": { "nonce": "n-t1", "ts": 1_700_000_000_000i64 }
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+
+            while let Some(Ok(WsMessage::Text(txt))) = ws.next().await {
+                let doc: Value = serde_json::from_str(&txt).unwrap();
+                let id = doc["id"].as_str().unwrap().to_string();
+                let method = doc["method"].as_str().unwrap();
+                match method {
+                    "connect" => {
+                        ws.send(WsMessage::Text(
+                            json!({
+                                "type": "res",
+                                "id": id,
+                                "ok": true,
+                                "payload": { "features": { "capabilities": ["talk-session-close-disposition"] } }
+                            })
+                            .to_string()
+                            .into(),
+                        ))
+                        .await
+                        .unwrap();
+                    }
+                    "talk.catalog" => {
+                        ws.send(WsMessage::Text(
+                            json!({ "type": "res", "id": id, "ok": true, "payload": { "modes": ["realtime"] } })
+                                .to_string()
+                                .into(),
+                        ))
+                        .await
+                        .unwrap();
+                    }
+                    "talk.session.create" => {
+                        ws.send(WsMessage::Text(
+                            json!({
+                                "type": "res",
+                                "id": id,
+                                "ok": true,
+                                "payload": {
+                                    "sessionId": "rs-consult",
+                                    "relaySessionId": "rs-consult",
+                                    "provider": "google",
+                                    "mode": "realtime",
+                                    "transport": "gateway-relay",
+                                    "brain": "agent-consult"
+                                }
+                            })
+                            .to_string()
+                            .into(),
+                        ))
+                        .await
+                        .unwrap();
+                    }
+                    "talk.client.toolCall" => {
+                        assert_eq!(doc["params"]["relaySessionId"], "rs-consult");
+                        assert_eq!(doc["params"]["name"], "openclaw_agent_consult");
+                        ws.send(WsMessage::Text(
+                            json!({
+                                "type": "res",
+                                "id": id,
+                                "ok": true,
+                                "payload": {
+                                    "runId": "run-consult-1",
+                                    "idempotencyKey": "idk-1",
+                                    "agentId": "main",
+                                    "agentSessionKey": "agent:main:main"
+                                }
+                            })
+                            .to_string()
+                            .into(),
+                        ))
+                        .await
+                        .unwrap();
+                        ws.send(WsMessage::Text(
+                            json!({
+                                "type": "event",
+                                "event": "chat",
+                                "payload": {
+                                    "runId": "run-consult-1",
+                                    "sessionKey": "agent:main:main",
+                                    "state": "final",
+                                    "message": {
+                                        "role": "assistant",
+                                        "content": [{ "type": "text", "text": "You have 2 pending tasks today." }]
+                                    }
+                                }
+                            })
+                            .to_string()
+                            .into(),
+                        ))
+                        .await
+                        .unwrap();
+                    }
+                    "talk.session.submitToolResult" => {
+                        *submitted_srv.lock().unwrap() = Some(doc["params"].clone());
+                        ws.send(WsMessage::Text(
+                            json!({ "type": "res", "id": id, "ok": true, "payload": { "ok": true } })
+                                .to_string()
+                                .into(),
+                        ))
+                        .await
+                        .unwrap();
+                        saw_submit_srv.notify_one();
+                    }
+                    _ => {
+                        ws.send(WsMessage::Text(
+                            json!({ "type": "res", "id": id, "ok": true, "payload": {} })
+                                .to_string()
+                                .into(),
+                        ))
+                        .await
+                        .unwrap();
+                    }
+                }
+            }
+        });
+
+        let mut cfg = cfg_store.get();
+        cfg.open_claw.enabled = true;
+        cfg.open_claw.gateway_url = Some(format!("ws://127.0.0.1:{}", port));
+        cfg.open_claw.password = Some("pw".into());
+        cfg.open_claw.voice.enabled = true;
+        cfg_store
+            .save(&serde_json::to_string(&cfg).unwrap(), None)
+            .unwrap();
+
+        let oc = OpenClawClient::new(&paths, cfg_store.clone(), approvals, push.clone(), Arc::new(FixedIdle));
+        let h = oc.clone().spawn();
+        for _ in 0..80 {
+            if oc.is_connected() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(oc.is_connected());
+
+        let voice = OpenClawVoiceEngine::new(cfg_store, oc.clone(), push);
+        voice
+            .start_session(VoiceStartOptions {
+                mode: Some("realtime".into()),
+                playback_target: Some("phone".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        voice
+            .handle_talk_event(
+                &json!({
+                    "relaySessionId": "rs-consult",
+                    "type": "toolCall",
+                    "callId": "call-1",
+                    "name": "openclaw_agent_consult",
+                    "args": { "question": "What tasks are pending today?" }
+                }),
+                24_000,
+                false,
+            )
+            .await;
+
+        tokio::time::timeout(Duration::from_secs(3), saw_submit.notified())
+            .await
+            .unwrap();
+        let params = submitted.lock().unwrap().clone().unwrap();
+        assert_eq!(params["sessionId"], "rs-consult");
+        assert_eq!(params["callId"], "call-1");
+        assert_eq!(params["result"]["result"], "You have 2 pending tasks today.");
 
         voice.stop_session(Some("abort")).await.unwrap();
         oc.stop();
