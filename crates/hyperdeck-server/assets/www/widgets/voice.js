@@ -1,7 +1,8 @@
-import { API, D, PANEL_HEADERS, PREVIEW, api, bridge, cfg, curPage, gotoPageRef, h, haptic, icon, idle, onOpenClawVoice, online, pages, t, toast, tp, tpv } from '../main.js';
+import { API, D, PANEL_HEADERS, PREVIEW, api, bridge, cfg, curPage, gotoPageRef, h, haptic, icon, idle, onOpenClawVoice, online, pages, store, t, toast, tp, tpv } from '../main.js';
 import { W } from '../registry.js';
 import { every } from './helpers.js';
 import { parseWidgets } from './stack.js';
+import { BACKGROUNDS, CHARACTERS, DEFAULT_BACKGROUND, DEFAULT_CHARACTER, createAnimeAvatar } from './voice-avatar.js';
 
 // ---------------------------------------------------------------- OpenClaw Realtime Voice Talk
 // Full-duplex voice talk + live transcript widget for OpenClaw.
@@ -494,6 +495,13 @@ function applyStatus(next) {
 
 function handleVoiceEvent(msg) {
   if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'voice.level') {
+    const st = getStatus();
+    if (typeof msg.micLevel === 'number') st.micLevel = msg.micLevel;
+    if (typeof msg.outputLevel === 'number') st.outputLevel = msg.outputLevel;
+    for (const sub of ctrl.subscribers) sub.kickLevel?.();
+    return;
+  }
   if (msg.type === 'clear' || msg.type === 'voice.interrupted' || msg.type === 'session.closed') {
     flushPlayback();
   }
@@ -704,6 +712,7 @@ async function startSession(overrides = {}) {
     toast(tp('Turn on OpenClaw Voice in Settings › OpenClaw'), 'warn');
     return;
   }
+  for (const sub of ctrl.subscribers) sub.onWake?.();
   const mode = overrides.mode || ctrl.selectedMode || 'auto';
   const sessionKey = overrides.sessionKey !== undefined ? overrides.sessionKey : ctrl.selectedSessionKey;
   const playbackTarget = overrides.playbackTarget || ctrl.selectedTarget || st.playbackTarget || 'phone';
@@ -774,6 +783,7 @@ async function stopSession(disposition = 'detach') {
   ctrl.micDesired = false;
   stopBrowserMic();
   flushPlayback();
+  for (const sub of ctrl.subscribers) sub.onSleep?.();
   try {
     if (isNativeBridge() && bridge?.voiceStop) {
       bridge.voiceStop(disposition);
@@ -953,14 +963,85 @@ function stateLabel(state) {
   }
 }
 
+function buildCharacterSvg() {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = `<svg class="oc-char-svg" viewBox="0 0 120 120" aria-hidden="true">
+    <defs>
+      <radialGradient id="ocCharBg" cx="38%" cy="30%" r="72%">
+        <stop offset="0%" stop-color="rgba(255,255,255,0.18)"/>
+        <stop offset="100%" stop-color="rgba(10,14,22,0.92)"/>
+      </radialGradient>
+    </defs>
+    <g class="oc-char-antenna">
+      <line x1="60" y1="22" x2="60" y2="9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+      <circle class="oc-char-spark" cx="60" cy="7" r="4.5"/>
+    </g>
+    <rect class="oc-char-ear oc-char-ear-l" x="11" y="47" width="10" height="26" rx="5"/>
+    <rect class="oc-char-ear oc-char-ear-r" x="99" y="47" width="10" height="26" rx="5"/>
+    <rect class="oc-char-shell" x="20" y="22" width="80" height="76" rx="28" fill="url(#ocCharBg)"/>
+    <rect class="oc-char-visor" x="29" y="34" width="62" height="48" rx="18"/>
+    <ellipse class="oc-cheek oc-cheek-l" cx="37" cy="63" rx="4.5" ry="2.5"/>
+    <ellipse class="oc-cheek oc-cheek-r" cx="83" cy="63" rx="4.5" ry="2.5"/>
+    <g class="oc-eyes">
+      <g class="oc-eye oc-eye-l">
+        <rect class="oc-eye-sclera" x="39" y="44" width="13" height="15" rx="6.5"/>
+        <circle class="oc-pupil" cx="45.5" cy="51.5" r="3.4"/>
+      </g>
+      <g class="oc-eye oc-eye-r">
+        <rect class="oc-eye-sclera" x="68" y="44" width="13" height="15" rx="6.5"/>
+        <circle class="oc-pupil" cx="74.5" cy="51.5" r="3.4"/>
+      </g>
+    </g>
+    <g class="oc-mouth">
+      <path class="oc-mouth-arc" d="M 48 69 Q 60 76 72 69" fill="none" stroke-linecap="round" stroke-width="2.6"/>
+      <g class="oc-mouth-eq">
+        <rect class="oc-eq-b oc-eq-1" x="45" y="65" width="4" height="8" rx="2"/>
+        <rect class="oc-eq-b oc-eq-2" x="51.5" y="63" width="4" height="12" rx="2"/>
+        <rect class="oc-eq-b oc-eq-3" x="58" y="61" width="4" height="16" rx="2"/>
+        <rect class="oc-eq-b oc-eq-4" x="64.5" y="63" width="4" height="12" rx="2"/>
+        <rect class="oc-eq-b oc-eq-5" x="71" y="65" width="4" height="8" rx="2"/>
+      </g>
+    </g>
+  </svg>`;
+  return tpl.content.firstElementChild;
+}
+
+const AVATAR_STORE_KEY = 'oc:voice-avatar';
+const CHARACTER_STORE_KEY = 'oc:voice-character';
+const BACKGROUND_STORE_KEY = 'oc:voice-background';
+
+// A choice tapped in Voice settings wins only until the widget's own option is changed again.
+function resolvePref(key, optValue, allowed, fallback) {
+  const opt = allowed.includes(optValue) ? optValue : fallback;
+  const saved = store.get(key, null);
+  if (saved && allowed.includes(saved.mode) && saved.opt === opt) return saved.mode;
+  return opt;
+}
+// Matches the `max-height: 180px` container query that docks the action buttons to the right.
+const SHORT_CARD_PX = 180;
+
 W['openclaw-voice'] = {
   needs: ['work', 'state', 'tick'],
   create(box, { o, page }) {
-    const showTranscript = o.showTranscript !== false;
+    let showTranscript = o.showTranscript !== false;
+    let settingsOpen = false;
+    const resolveAvatarMode = () => {
+      // A tap in Voice settings wins only until the widget's own `avatar` option is changed again.
+      const optMode = o.avatar === 'classic' ? 'classic' : 'anime';
+      const saved = store.get(AVATAR_STORE_KEY, null);
+      if (saved && (saved.mode === 'anime' || saved.mode === 'classic') && saved.opt === optMode) return saved.mode;
+      return optMode;
+    };
+    let avatarMode = resolveAvatarMode();
+    const characterIds = Object.keys(CHARACTERS);
+    const backgroundIds = Object.keys(BACKGROUNDS);
+    let characterId = resolvePref(CHARACTER_STORE_KEY, o.character, characterIds, DEFAULT_CHARACTER);
+    let backgroundId = resolvePref(BACKGROUND_STORE_KEY, o.background, backgroundIds, DEFAULT_BACKGROUND);
     box.classList.toggle('no-transcript', !showTranscript);
+    box.dataset.avatar = avatarMode;
 
     // Seed defaults when first mounted or when widget options changed in Settings
-    const optSig = JSON.stringify([o.mode || '', o.sessionKey || '', o.agentId || '', o.handsFree !== false, cfg.openclaw?.voiceMode || '', cfg.openclaw?.playbackTarget || '']);
+    const optSig = JSON.stringify([o.mode || '', o.sessionKey || '', o.agentId || '', o.handsFree !== false, o.avatar || '', o.character || '', o.background || '', cfg.openclaw?.voiceMode || '', cfg.openclaw?.playbackTarget || '']);
     if (optSig !== ctrl.lastOptSig && !isActiveState(getStatus().state)) {
       ctrl.lastOptSig = optSig;
       ctrl.modeTouched = false;
@@ -982,31 +1063,81 @@ W['openclaw-voice'] = {
     // Header
     const statePill = h('span', 'oc-pill', tp('Idle'));
     const metaChip = h('span', 'oc-meta');
-    const viewToggle = h('button', 'oc-view-btn', icon('message-square'));
+    const viewToggle = h('button', 'oc-icon-btn oc-view-btn', icon('message-square'));
     viewToggle.type = 'button';
     viewToggle.title = tp('Transcript');
     viewToggle.setAttribute('aria-label', tp('Toggle transcript'));
     if (!showTranscript) viewToggle.hidden = true;
+
+    const settingsBtn = h('button', 'oc-icon-btn oc-gear-btn', icon('settings'));
+    settingsBtn.type = 'button';
+    settingsBtn.title = tp('Voice settings');
+    settingsBtn.setAttribute('aria-label', tp('Voice settings'));
 
     const head = h('div', 'oc-head',
       h('div', 'oc-title-wrap',
         h('span', 'oc-lobster', '🦞'),
         h('span', 'oc-title', o.title || 'OpenClaw Voice'),
         statePill),
-      h('div', 'oc-head-meta', metaChip, viewToggle));
+      h('div', 'oc-head-meta', metaChip, viewToggle, settingsBtn));
 
     const noticeEl = h('div', 'oc-notice');
     noticeEl.hidden = true;
 
-    // Reactive Voice Orb
-    const orbRing = h('span', 'oc-orb-ring');
-    const orbGlyph = h('span', 'oc-orb-glyph', icon('mic'));
-    const orbCore = h('span', 'oc-orb-core', orbGlyph);
-    const orbBtn = h('button', 'oc-orb', orbRing, orbCore);
-    orbBtn.type = 'button';
-    const orbCaption = h('div', 'oc-orb-caption', tp('Tap to talk'));
+    // Reactive AI Character Stage
+    const charHalo = h('span', 'oc-char-halo');
+    const charOrbit = h('span', 'oc-char-orbit',
+      h('span', 'oc-orbit-dot oc-od-1'),
+      h('span', 'oc-orbit-dot oc-od-2'),
+      h('span', 'oc-orbit-dot oc-od-3'));
+    const charSvg = buildCharacterSvg();
+    const animeAvatar = createAnimeAvatar({ character: characterId, background: backgroundId });
+    const syncAvatarVisibility = () => {
+      const isAnime = avatarMode === 'anime';
+      box.dataset.avatar = avatarMode;
+      // SVGElement has no `hidden` IDL property; set the attribute so `[hidden]` CSS applies.
+      charSvg.toggleAttribute('hidden', isAnime);
+      animeAvatar.el.hidden = !isAnime;
+    };
+    const charMuteBadge = h('span', 'oc-char-mute-badge', icon('mic-off'));
+    charMuteBadge.hidden = true;
+    const charBtn = h('button', 'oc-char-btn', charHalo, charOrbit, charSvg, animeAvatar.el, charMuteBadge);
+    charBtn.type = 'button';
+    syncAvatarVisibility();
+    const charCaption = h('div', 'oc-orb-caption', tp('Tap to wake'));
 
-    // Selectors (Mode & Session)
+    // Primary Action Dock (Mute + Start/End only)
+    const muteBtn = h('button', 'oc-btn oc-mute', icon('mic'), h('span', 'oc-btn-lbl', tp('Mute')));
+    muteBtn.type = 'button';
+
+    const primaryBtn = h('button', 'oc-btn oc-primary', icon('play'), h('span', 'oc-btn-lbl', tp('Start')));
+    primaryBtn.type = 'button';
+
+    const actionsRow = h('div', 'oc-actions', muteBtn, primaryBtn);
+
+    const orbArea = h('div', 'oc-orb-area', charBtn, charCaption);
+    const stage = h('div', 'oc-stage', orbArea, actionsRow);
+
+    // Streaming Transcript + Prompt Bar (tool names excluded)
+    const turnsEl = h('div', 'oc-turns');
+    const promptInput = h('input', 'oc-prompt-input');
+    promptInput.type = 'text';
+    promptInput.autocomplete = 'off';
+    promptInput.spellcheck = false;
+    promptInput.enterKeyhint = 'send';
+    promptInput.placeholder = tp('Ask or steer OpenClaw…');
+
+    const promptSend = h('button', 'oc-prompt-send', icon('send'));
+    promptSend.type = 'submit';
+    promptSend.setAttribute('aria-label', tp('Send'));
+
+    const promptForm = h('form', 'oc-prompt', promptInput, promptSend);
+    const conv = h('div', 'oc-conv', turnsEl, promptForm);
+    if (!showTranscript) conv.hidden = true;
+
+    const body = h('div', 'oc-body', stage, conv);
+
+    // Secondary Controls inside Settings View (revealed via gear button)
     const modeSel = h('select', 'oc-sel oc-mode');
     modeSel.setAttribute('aria-label', tp('Voice mode'));
     for (const [val, lbl] of MODE_CHOICES) {
@@ -1019,9 +1150,6 @@ W['openclaw-voice'] = {
     const sessSel = h('select', 'oc-sel oc-session');
     sessSel.setAttribute('aria-label', tp('Session'));
 
-    const selectorsRow = h('div', 'oc-selectors', modeSel, sessSel);
-
-    // Segmented Toggles (Playback Target + VAD/PTT)
     const targetBtns = TARGET_CHOICES.map(([val, lbl]) => {
       const b = h('button', 'oc-seg-btn', tp(lbl));
       b.type = 'button';
@@ -1041,57 +1169,127 @@ W['openclaw-voice'] = {
     pttBtnMode.title = tp('Push to talk');
     const inputSeg = h('div', 'oc-seg oc-input-mode', vadBtn, pttBtnMode);
 
-    const togglesRow = h('div', 'oc-toggles', targetSeg, inputSeg);
+    const avatarAnimeBtn = h('button', 'oc-seg-btn', tp('Anime'));
+    avatarAnimeBtn.type = 'button';
+    const avatarClassicBtn = h('button', 'oc-seg-btn', tp('Classic'));
+    avatarClassicBtn.type = 'button';
+    const avatarSeg = h('div', 'oc-seg oc-avatar-seg', avatarAnimeBtn, avatarClassicBtn);
 
-    // Primary Action Dock
-    const muteBtn = h('button', 'oc-btn oc-mute', icon('mic'), h('span', 'oc-btn-lbl', tp('Mute')));
-    muteBtn.type = 'button';
+    // Character and background are independent layers; each gets its own picker.
+    const mkSeg = (ids, table, cls) => {
+      const btns = ids.map((id) => {
+        const b = h('button', 'oc-seg-btn', tp(table[id].label));
+        b.type = 'button';
+        b.dataset.val = id;
+        return b;
+      });
+      return { btns, el: h('div', `oc-seg ${cls}`, ...btns) };
+    };
+    const characterSeg = mkSeg(characterIds, CHARACTERS, 'oc-character-seg');
+    const backgroundSeg = mkSeg(backgroundIds, BACKGROUNDS, 'oc-background-seg');
+    const characterField = h('div', 'oc-set-field oc-anime-only', h('span', 'oc-set-lbl', tp('Character')), characterSeg.el);
+    const backgroundField = h('div', 'oc-set-field oc-anime-only', h('span', 'oc-set-lbl', tp('Background')), backgroundSeg.el);
 
-    const pttHoldBtn = h('button', 'oc-btn oc-ptt', icon('mic'), h('span', 'oc-btn-lbl', tp('Hold')));
-    pttHoldBtn.type = 'button';
-
-    const interruptBtn = h('button', 'oc-btn oc-interrupt', icon('square'), h('span', 'oc-btn-lbl', tp('Stop')));
+    const interruptBtn = h('button', 'oc-btn oc-interrupt', icon('square'), h('span', 'oc-btn-lbl', tp('Interrupt AI')));
     interruptBtn.type = 'button';
 
-    const primaryBtn = h('button', 'oc-btn oc-primary', icon('play'), h('span', 'oc-btn-lbl', tp('Start')));
-    primaryBtn.type = 'button';
+    const transcriptBtn = h('button', 'oc-btn oc-transcript-toggle', icon('message-square'), h('span', 'oc-btn-lbl', tp('Transcript')));
+    transcriptBtn.type = 'button';
+    if (o.showTranscript === false) transcriptBtn.hidden = true;
 
-    const actionsRow = h('div', 'oc-actions', muteBtn, pttHoldBtn, interruptBtn, primaryBtn);
+    const settingsDoneBtn = h('button', 'oc-settings-done', tp('Done'));
+    settingsDoneBtn.type = 'button';
+    const settingsMeta = h('div', 'oc-settings-meta');
 
-    const stage = h('div', 'oc-stage',
-      h('div', 'oc-orb-area', orbBtn, orbCaption),
-      selectorsRow,
-      togglesRow,
-      actionsRow);
+    const settingsPane = h('div', 'oc-settings',
+      h('div', 'oc-settings-head',
+        h('span', 'oc-settings-title', tp('Voice settings')),
+        settingsDoneBtn),
+      h('div', 'oc-settings-grid',
+        h('label', 'oc-set-field', h('span', 'oc-set-lbl', tp('Mode')), modeSel),
+        h('label', 'oc-set-field', h('span', 'oc-set-lbl', tp('Session')), sessSel),
+        h('div', 'oc-set-field', h('span', 'oc-set-lbl', tp('Output')), targetSeg),
+        h('div', 'oc-set-field', h('span', 'oc-set-lbl', tp('Input')), inputSeg),
+        h('div', 'oc-set-field oc-set-span', h('span', 'oc-set-lbl', tp('Avatar')), avatarSeg),
+        characterField,
+        backgroundField),
+      h('div', 'oc-settings-actions', interruptBtn, transcriptBtn),
+      settingsMeta);
+    settingsPane.hidden = true;
 
-    // Streaming Transcript + Prompt Bar
-    const turnsEl = h('div', 'oc-turns');
-    const promptInput = h('input', 'oc-prompt-input');
-    promptInput.type = 'text';
-    promptInput.autocomplete = 'off';
-    promptInput.spellcheck = false;
-    promptInput.enterKeyhint = 'send';
-    promptInput.placeholder = tp('Ask or steer OpenClaw…');
+    box.append(head, noticeEl, body, settingsPane);
 
-    const promptSend = h('button', 'oc-prompt-send', icon('send'));
-    promptSend.type = 'submit';
-    promptSend.setAttribute('aria-label', tp('Send'));
-
-    const promptForm = h('form', 'oc-prompt', promptInput, promptSend);
-    const conv = h('div', 'oc-conv', turnsEl, promptForm);
-    if (!showTranscript) conv.hidden = true;
-
-    const body = h('div', 'oc-body', stage, conv);
-    box.append(head, noticeEl, body);
+    // Anime mode paints the character across the whole card; frame her face inside the space the
+    // overlaid controls leave free: the stage column (beside a transcript or above it) down to the
+    // action buttons. Re-solved whenever the card or that region changes size.
+    const frameAvatar = () => {
+      if (avatarMode !== 'anime' || !box.isConnected) return;
+      const br = box.getBoundingClientRect();
+      if (!br.width || !br.height) return;
+      const sr = stage.getBoundingClientRect();
+      const ar = actionsRow.getBoundingClientRect();
+      const hr = head.getBoundingClientRect();
+      const stageShown = sr.width > 0 && sr.height > 0;
+      const left = stageShown ? sr.left - br.left : 0;
+      const width = stageShown ? sr.width : br.width;
+      // Short cards dock the buttons in a right-hand column (see style.css), so she gets the full card
+      // height beside them, framed face-first.
+      if (br.height <= SHORT_CARD_PX) {
+        const or = orbArea.getBoundingClientRect();
+        const ox = or.width > 0 ? or.left - br.left : left;
+        const ow = or.width > 0 ? or.width : width;
+        animeAvatar.layout(br.width, br.height, { x: ox, y: 0, w: ow, h: br.height }, { face: true });
+        return;
+      }
+      const top = Math.max(0, hr.top - br.top);
+      const bottom = ar.height > 0 ? ar.top - br.top : (stageShown ? sr.bottom - br.top : br.height);
+      animeAvatar.layout(br.width, br.height, { x: left, y: top, w: width, h: Math.max(0, bottom - top) });
+    };
+    let frameRaf = 0;
+    const scheduleFrame = () => {
+      if (frameRaf) return;
+      frameRaf = requestAnimationFrame(() => { frameRaf = 0; frameAvatar(); });
+    };
+    const frameObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleFrame) : null;
+    frameObserver?.observe(box);
+    frameObserver?.observe(stage);
+    frameObserver?.observe(actionsRow);
 
     // Event wiring
     let compactChat = false;
+    const setSettingsOpen = (open) => {
+      settingsOpen = !!open;
+      box.classList.toggle('is-settings', settingsOpen);
+      settingsPane.hidden = !settingsOpen;
+      body.hidden = settingsOpen;
+      settingsBtn.classList.toggle('on', settingsOpen);
+      settingsBtn.setAttribute('aria-expanded', String(settingsOpen));
+    };
+
+    settingsBtn.addEventListener('click', () => {
+      haptic();
+      setSettingsOpen(!settingsOpen);
+    });
+    settingsDoneBtn.addEventListener('click', () => {
+      haptic();
+      setSettingsOpen(false);
+    });
+
     viewToggle.addEventListener('click', () => {
       haptic();
       compactChat = !compactChat;
       box.classList.toggle('show-chat-compact', compactChat);
       viewToggle.replaceChildren(icon(compactChat ? 'mic' : 'message-square'));
       viewToggle.classList.toggle('on', compactChat);
+    });
+
+    transcriptBtn.addEventListener('click', () => {
+      haptic();
+      showTranscript = !showTranscript;
+      box.classList.toggle('no-transcript', !showTranscript);
+      conv.hidden = !showTranscript;
+      viewToggle.hidden = !showTranscript;
+      notify();
     });
 
     modeSel.addEventListener('change', () => {
@@ -1127,6 +1325,35 @@ W['openclaw-voice'] = {
       notify();
     });
 
+    const setAvatarMode = (nextMode) => {
+      haptic();
+      avatarMode = nextMode === 'classic' ? 'classic' : 'anime';
+      store.set(AVATAR_STORE_KEY, { mode: avatarMode, opt: o.avatar === 'classic' ? 'classic' : 'anime' });
+      syncAvatarVisibility();
+      render();
+      scheduleFrame();
+    };
+    for (const b of characterSeg.btns) {
+      b.addEventListener('click', () => {
+        haptic();
+        characterId = b.dataset.val;
+        store.set(CHARACTER_STORE_KEY, { mode: characterId, opt: characterIds.includes(o.character) ? o.character : DEFAULT_CHARACTER });
+        animeAvatar.setCharacter(characterId);
+        render();
+      });
+    }
+    for (const b of backgroundSeg.btns) {
+      b.addEventListener('click', () => {
+        haptic();
+        backgroundId = b.dataset.val;
+        store.set(BACKGROUND_STORE_KEY, { mode: backgroundId, opt: backgroundIds.includes(o.background) ? o.background : DEFAULT_BACKGROUND });
+        animeAvatar.setBackground(backgroundId);
+        render();
+      });
+    }
+    avatarAnimeBtn.addEventListener('click', () => setAvatarMode('anime'));
+    avatarClassicBtn.addEventListener('click', () => setAvatarMode('classic'));
+
     muteBtn.addEventListener('click', () => {
       haptic();
       toggleMute();
@@ -1134,7 +1361,8 @@ W['openclaw-voice'] = {
 
     interruptBtn.addEventListener('click', () => {
       haptic();
-      interruptSession('user-tap');
+      interruptSession('settings-tap');
+      setSettingsOpen(false);
     });
 
     primaryBtn.addEventListener('click', () => {
@@ -1143,39 +1371,50 @@ W['openclaw-voice'] = {
       else startSession();
     });
 
-    orbBtn.addEventListener('click', () => {
-      haptic();
-      const st = getStatus();
-      if (!isActiveState(st.state)) {
-        startSession();
-      } else if (st.state === 'speaking') {
-        interruptSession('orb-tap');
-      } else {
-        toggleMute();
-      }
-    });
-
-    // Push-to-Talk hold interaction (pointer-captured so finger slip or release anywhere ends cleanly)
+    // Character tap (VAD) & hold-to-talk (PTT)
     let pttPointer = null;
-    const endPttPointer = (e) => {
+    let suppressNextCharClick = false;
+    const endPttChar = (e) => {
       if (pttPointer === null || (e && e.pointerId != null && e.pointerId !== pttPointer)) return;
       pttPointer = null;
-      pttHoldBtn.classList.remove('held');
+      charBtn.classList.remove('held');
       setPtt(false);
     };
-    pttHoldBtn.addEventListener('pointerdown', (e) => {
+    charBtn.addEventListener('pointerdown', (e) => {
+      if (ctrl.handsFree) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
       haptic();
       pttPointer = e.pointerId ?? 0;
-      pttHoldBtn.classList.add('held');
-      try { pttHoldBtn.setPointerCapture(e.pointerId); } catch (_) {}
+      suppressNextCharClick = true;
+      charBtn.classList.add('held');
+      try { charBtn.setPointerCapture(e.pointerId); } catch (_) {}
       setPtt(true);
     });
-    pttHoldBtn.addEventListener('pointerup', endPttPointer);
-    pttHoldBtn.addEventListener('pointercancel', endPttPointer);
-    pttHoldBtn.addEventListener('lostpointercapture', endPttPointer);
-    pttHoldBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+    charBtn.addEventListener('pointerup', endPttChar);
+    charBtn.addEventListener('pointercancel', endPttChar);
+    charBtn.addEventListener('lostpointercapture', endPttChar);
+    charBtn.addEventListener('contextmenu', (e) => { if (!ctrl.handsFree) e.preventDefault(); });
+
+    charBtn.addEventListener('click', () => {
+      if (suppressNextCharClick) {
+        suppressNextCharClick = false;
+        return;
+      }
+      if (!ctrl.handsFree) return;
+      haptic();
+      const st = getStatus();
+      animeAvatar.triggerReact();
+      if (!isActiveState(st.state)) {
+        startSession();
+      } else if (st.state === 'speaking' || st.state === 'thinking') {
+        charBtn.classList.add('is-reacting');
+        setTimeout(() => charBtn.classList.remove('is-reacting'), 260);
+        interruptSession('char-tap');
+      } else {
+        toggleMute();
+      }
+    });
 
     let sendingPrompt = false;
     promptForm.addEventListener('submit', async (e) => {
@@ -1195,18 +1434,39 @@ W['openclaw-voice'] = {
       }
     });
 
-    // Level smoothing animation loop (only runs during active listening/speaking when visible)
+    // Level & character equalizer animation loop (only runs during active listening/speaking when visible)
     let levelRaf = 0;
     let shownLvl = 0;
     let lastCssLvl = -1;
-    let lastGlyphKind = '';
     let lastSessSig = '';
     let lastTurnsSig = '';
 
     const visible = () => !idle() && !document.body.classList.contains('night')
       && box.isConnected && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
 
-    const stepLevel = () => {
+    const setMouthBars = (lvl, speaking, nowMs) => {
+      if (!speaking && lvl < 0.03) {
+        charBtn.style.setProperty('--oc-b1', '0.28');
+        charBtn.style.setProperty('--oc-b2', '0.42');
+        charBtn.style.setProperty('--oc-b3', '0.56');
+        charBtn.style.setProperty('--oc-b4', '0.42');
+        charBtn.style.setProperty('--oc-b5', '0.28');
+        return;
+      }
+      const base = speaking ? Math.max(0.24, lvl) : lvl * 0.85;
+      const phase = nowMs * 0.014;
+      const b = [0.65, 0.9, 1.0, 0.88, 0.62].map((w, i) => {
+        const wave = 0.55 + 0.45 * Math.sin(phase + i * 1.15);
+        return Math.max(0.22, Math.min(1.35, 0.22 + base * w * wave * 1.1)).toFixed(2);
+      });
+      charBtn.style.setProperty('--oc-b1', b[0]);
+      charBtn.style.setProperty('--oc-b2', b[1]);
+      charBtn.style.setProperty('--oc-b3', b[2]);
+      charBtn.style.setProperty('--oc-b4', b[3]);
+      charBtn.style.setProperty('--oc-b5', b[4]);
+    };
+
+    const stepLevel = (nowMs = performance.now()) => {
       levelRaf = 0;
       if (!box.isConnected || !visible()) return;
       const st = getStatus();
@@ -1216,7 +1476,12 @@ W['openclaw-voice'] = {
         shownLvl = 0;
         if (lastCssLvl !== 0) {
           lastCssLvl = 0;
-          orbBtn.style.setProperty('--oc-lvl', '0');
+          charBtn.style.setProperty('--oc-lvl', '0');
+          setMouthBars(0, false, nowMs);
+        }
+        if (avatarMode === 'anime') {
+          const keep = animeAvatar.step(nowMs, 0);
+          if (keep) levelRaf = requestAnimationFrame(stepLevel);
         }
         return;
       }
@@ -1227,15 +1492,19 @@ W['openclaw-voice'] = {
       const raw = Math.max(rawServer, rawLocal);
       const shaped = Math.min(1, Math.pow(Math.max(0, raw), 0.62) * 1.35);
       shownLvl = shownLvl * 0.45 + shaped * 0.55;
-      if (Math.abs(shownLvl - lastCssLvl) >= 0.015) {
+      if (Math.abs(shownLvl - lastCssLvl) >= 0.015 || speaking || avatarMode === 'anime') {
         lastCssLvl = shownLvl;
-        orbBtn.style.setProperty('--oc-lvl', shownLvl.toFixed(3));
+        charBtn.style.setProperty('--oc-lvl', shownLvl.toFixed(3));
+        if (avatarMode === 'classic') setMouthBars(shownLvl, speaking, nowMs);
+      }
+      if (avatarMode === 'anime') {
+        animeAvatar.step(nowMs, shownLvl);
       }
       levelRaf = requestAnimationFrame(stepLevel);
     };
 
     const kickLevel = () => {
-      if (!levelRaf && visible() && (getStatus().state === 'listening' || getStatus().state === 'speaking')) {
+      if (!levelRaf && visible() && (avatarMode === 'anime' || getStatus().state === 'listening' || getStatus().state === 'speaking')) {
         levelRaf = requestAnimationFrame(stepLevel);
       }
     };
@@ -1269,7 +1538,7 @@ W['openclaw-voice'] = {
 
     const renderTurns = (st) => {
       if (!showTranscript) return;
-      const turns = Array.isArray(st.turns) ? st.turns : [];
+      const turns = (Array.isArray(st.turns) ? st.turns : []).filter((x) => x && x.role !== 'tool');
       const sig = JSON.stringify([turns, PREVIEW]);
       if (sig === lastTurnsSig) return;
       lastTurnsSig = sig;
@@ -1287,7 +1556,7 @@ W['openclaw-voice'] = {
 
       const nodes = turns.map((turn) => {
         const role = turn.role || 'assistant';
-        const who = role === 'user' ? tp('You') : role === 'tool' ? tp('Tool') : role === 'system' ? tp('System') : 'OpenClaw';
+        const who = role === 'user' ? tp('You') : role === 'system' ? tp('System') : 'OpenClaw';
         const row = h('div', `oc-turn oc-turn-${role}${turn.streaming ? ' streaming' : ''}`,
           h('div', 'oc-turn-head',
             h('span', 'oc-turn-who', who),
@@ -1310,10 +1579,11 @@ W['openclaw-voice'] = {
       box.dataset.state = state;
       box.classList.toggle('is-active', active);
       box.classList.toggle('is-muted', muted);
+      box.classList.toggle('is-working', !!st.working);
       box.classList.toggle('is-ptt', !ctrl.handsFree);
       box.classList.toggle('ptt-held', ctrl.pttActive);
 
-      statePill.textContent = stateLabel(state);
+      statePill.textContent = st.working && state === 'thinking' ? tp('Working') : stateLabel(state);
       statePill.className = `oc-pill state-${state}`;
 
       const modeShown = st.session?.mode || ctrl.selectedMode || st.configuredMode || 'auto';
@@ -1327,6 +1597,7 @@ W['openclaw-voice'] = {
         metaChip.textContent = gwUp ? tp('Gateway ready') : tp('Gateway offline');
       }
       metaChip.classList.toggle('ok', !!gwUp);
+      settingsMeta.textContent = metaChip.textContent;
 
       // Notices (Settings disabled / error / mic unavailable / browser autoplay suspended)
       let notice = '';
@@ -1348,24 +1619,41 @@ W['openclaw-voice'] = {
       noticeEl.className = `oc-notice${noticeKind ? ' ' + noticeKind : ''}`;
       noticeEl.hidden = !notice;
 
-      // Orb glyph & pulsing
-      orbBtn.classList.toggle('is-pulsing', state === 'connecting' || state === 'thinking');
-      const glyphKind = muted ? 'mic-off' : state === 'speaking' ? 'volume-2' : state === 'thinking' ? 'bot' : 'mic';
-      if (glyphKind !== lastGlyphKind) {
-        lastGlyphKind = glyphKind;
-        orbGlyph.replaceChildren(icon(glyphKind));
-      }
-      orbBtn.setAttribute('aria-label', active ? (state === 'speaking' ? tp('Interrupt AI speech') : tp('Toggle mute')) : tp('Start OpenClaw Voice'));
+      // AI Character state & accessibility
+      syncAvatarVisibility();
+      charBtn.classList.toggle('is-pulsing', state === 'connecting' || state === 'thinking');
+      charMuteBadge.hidden = !muted;
+      charBtn.setAttribute('aria-label', !ctrl.handsFree
+        ? tp('Hold to talk')
+        : active
+          ? ((state === 'speaking' || state === 'thinking') ? tp('Interrupt AI speech') : tp('Toggle mute'))
+          : tp('Start OpenClaw Voice'));
 
-      // Caption under orb (shows latest turn snippet or helpful status)
-      const lastTurn = Array.isArray(st.turns) && st.turns.length ? st.turns[st.turns.length - 1] : null;
-      if (state === 'connecting') orbCaption.textContent = tp('Connecting to OpenClaw…');
-      else if (state === 'listening') orbCaption.textContent = ctrl.pttActive ? tp('Release to send…') : ctrl.handsFree ? (lastTurn?.text || tp('Listening…')) : tp('Hold PTT to speak');
-      else if (state === 'thinking') orbCaption.textContent = tp('Thinking…');
-      else if (state === 'speaking') orbCaption.textContent = lastTurn?.role === 'assistant' && lastTurn.text ? lastTurn.text : tp('Speaking…');
-      else orbCaption.textContent = lastTurn?.text || (ctrl.handsFree ? tp('Tap to talk') : tp('Hold PTT to talk'));
+      // Caption under character (never displays raw tool turns)
+      const visibleTurns = (Array.isArray(st.turns) ? st.turns : []).filter((x) => x && x.role !== 'tool');
+      const lastTurn = visibleTurns.length ? visibleTurns[visibleTurns.length - 1] : null;
+      const assistantText = lastTurn?.role === 'assistant' ? (lastTurn.text || '') : '';
+      animeAvatar.setState({
+        state,
+        working: !!st.working,
+        muted,
+        level: shownLvl,
+        assistantText,
+      });
 
-      // Selectors
+      if (state === 'connecting') charCaption.textContent = tp('Waking up…');
+      else if (state === 'listening') charCaption.textContent = ctrl.pttActive
+        ? tp('Release to send…')
+        : ctrl.handsFree
+          ? (lastTurn?.text || tp('Listening…'))
+          : tp('Hold character to talk');
+      else if (state === 'thinking') charCaption.textContent = st.working ? tp('Working…') : tp('Thinking…');
+      else if (state === 'speaking') charCaption.textContent = lastTurn?.role === 'assistant' && lastTurn.text ? lastTurn.text : tp('Speaking…');
+      else if (state === 'error') charCaption.textContent = st.lastError || tp('Tap to retry');
+      else if (avatarMode === 'anime') charCaption.textContent = ctrl.handsFree ? tp('Sleeping · Tap to wake') : tp('Sleeping · Hold to talk');
+      else charCaption.textContent = lastTurn?.text || (ctrl.handsFree ? tp('Tap to talk') : tp('Hold character to talk'));
+
+      // Settings controls state
       if (modeSel.value !== (ctrl.modeTouched ? ctrl.selectedMode : modeShown)) {
         modeSel.value = MODE_CHOICES.some(([v]) => v === (ctrl.modeTouched ? ctrl.selectedMode : modeShown))
           ? (ctrl.modeTouched ? ctrl.selectedMode : modeShown)
@@ -1373,7 +1661,6 @@ W['openclaw-voice'] = {
       }
       renderSessionsSelect(st);
 
-      // Toggles
       const curTarget = st.playbackTarget || ctrl.selectedTarget || 'phone';
       for (const b of targetBtns) {
         const on = b.dataset.val === curTarget;
@@ -1384,16 +1671,29 @@ W['openclaw-voice'] = {
       vadBtn.setAttribute('aria-pressed', String(ctrl.handsFree));
       pttBtnMode.classList.toggle('on', !ctrl.handsFree);
       pttBtnMode.setAttribute('aria-pressed', String(!ctrl.handsFree));
+      avatarAnimeBtn.classList.toggle('on', avatarMode === 'anime');
+      avatarAnimeBtn.setAttribute('aria-pressed', String(avatarMode === 'anime'));
+      avatarClassicBtn.classList.toggle('on', avatarMode === 'classic');
+      avatarClassicBtn.setAttribute('aria-pressed', String(avatarMode === 'classic'));
+      characterField.hidden = avatarMode !== 'anime';
+      backgroundField.hidden = avatarMode !== 'anime';
+      for (const b of characterSeg.btns) {
+        b.classList.toggle('on', b.dataset.val === characterId);
+        b.setAttribute('aria-pressed', String(b.dataset.val === characterId));
+      }
+      for (const b of backgroundSeg.btns) {
+        b.classList.toggle('on', b.dataset.val === backgroundId);
+        b.setAttribute('aria-pressed', String(b.dataset.val === backgroundId));
+      }
+      interruptBtn.disabled = !active;
+      transcriptBtn.classList.toggle('on', showTranscript);
+      transcriptBtn.setAttribute('aria-pressed', String(showTranscript));
 
-      // Action buttons
+      // Action buttons (Mute + Start/End only)
       muteBtn.classList.toggle('on', muted);
       muteBtn.setAttribute('aria-pressed', String(muted));
       muteBtn.replaceChildren(icon(muted ? 'mic-off' : 'mic'), h('span', 'oc-btn-lbl', muted ? tp('Muted') : tp('Mute')));
 
-      pttHoldBtn.hidden = ctrl.handsFree;
-      pttHoldBtn.querySelector('.oc-btn-lbl').textContent = ctrl.pttActive ? tp('Speaking…') : tp('Hold');
-
-      interruptBtn.disabled = !active;
       primaryBtn.classList.toggle('active', active);
       primaryBtn.replaceChildren(icon(active ? 'x' : 'play'), h('span', 'oc-btn-lbl', active ? tp('End') : tp('Start')));
 
@@ -1402,12 +1702,26 @@ W['openclaw-voice'] = {
       promptInput.placeholder = rtLive ? tp('Steer active session…') : tp('Ask OpenClaw…');
 
       renderTurns(st);
-      if (state === 'listening' || state === 'speaking') kickLevel();
+      if (avatarMode === 'anime' || state === 'listening' || state === 'speaking') kickLevel();
+      else setMouthBars(0, false, performance.now());
     };
 
     const sub = {
       onUpdate: render,
       kickLevel,
+      onSleep: () => {
+        animeAvatar.setState({
+          state: 'idle',
+          working: false,
+          muted: !!getStatus().muted,
+          level: 0,
+          forceSleep: true,
+        });
+        kickLevel();
+      },
+      onWake: () => {
+        animeAvatar.clearSleepHold();
+      },
     };
     ctrl.subscribers.add(sub);
     ensureTransportActive();
@@ -1438,6 +1752,9 @@ W['openclaw-voice'] = {
         ctrl.subscribers.delete(sub);
         if (levelRaf) cancelAnimationFrame(levelRaf);
         levelRaf = 0;
+        frameObserver?.disconnect();
+        if (frameRaf) cancelAnimationFrame(frameRaf);
+        animeAvatar.destroy();
         if (!ctrl.subscribers.size) scheduleTransportTeardown();
       },
     };

@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 pub struct Assets;
 
 static PANEL_FILE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(widgets/)?[A-Za-z0-9_.-]+$").unwrap());
+    LazyLock::new(|| Regex::new(r"^(widgets/|avatar/(characters|backgrounds)/[A-Za-z0-9_-]+/)?[A-Za-z0-9_.-]+$").unwrap());
 
 pub fn settings_html() -> Response {
     match Assets::get("settings.html") {
@@ -85,10 +85,41 @@ pub fn serve_panel_file(file: Option<&str>) -> Response {
         "html" => "text/html; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "webp" => "image/webp",
+        "png" => "image/png",
         _ => "application/octet-stream",
     };
     let mut resp = Response::new(Body::from(f.data.into_owned()));
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PANEL_FILE_RE;
+
+    #[test]
+    fn panel_paths_allow_widgets_and_avatar_packs_only() {
+        for ok in [
+            "index.html",
+            "widgets/voice.js",
+            "avatar/characters/sona/character.webp",
+            "avatar/backgrounds/sakura/background.webp",
+        ] {
+            assert!(PANEL_FILE_RE.is_match(ok), "{ok} should be served");
+        }
+        for bad in [
+            "avatar/base.webp",
+            "avatar/sona/base.webp",
+            "avatar/characters/sona/x/y.webp",
+            "avatar/skins/sona/a.webp",
+            "other/file.js",
+            "widgets/a/b.js",
+            "/etc/passwd",
+        ] {
+            assert!(!PANEL_FILE_RE.is_match(bad), "{bad} must be rejected");
+        }
+    }
 }
