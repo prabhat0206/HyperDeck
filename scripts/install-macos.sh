@@ -32,7 +32,7 @@ if [ ! -f "$ICON_PNG_SRC" ] && [ -f "$ROOT/hyperdeck-icon.png" ]; then
 fi
 ICO_SRC="$ROOT/crates/hyperdeck-server/assets/hyperdeck.ico"
 BIN_DST="$APP_BUNDLE/Contents/MacOS/hyperdeck"
-SIGN_ID="${HYPERDECK_CODESIGN_ID:-${DESKBOX_CODESIGN_ID:-${PHONEBOX_CODESIGN_ID:-631CDCD483F4AEAF1C650DCE03142D57447BE038}}}"
+SIGN_ID="${HYPERDECK_CODESIGN_ID:-${DESKBOX_CODESIGN_ID:-${PHONEBOX_CODESIGN_ID:-}}}"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 if [ "${1:-}" != "--prebuilt" ]; then
@@ -205,7 +205,13 @@ with agent_plist_path.open("wb") as f:
     plistlib.dump(agent, f, sort_keys=False)
 PY
 
-if [ "$SIGN_ID" != "-" ] && security find-identity -v -p codesigning | grep -q "$SIGN_ID"; then
+if [ -z "$SIGN_ID" ]; then
+  SIGN_ID="$(security find-identity -v -p codesigning | awk '/"HyperDeck Code Signing"/ {print $2; exit}')"
+fi
+if [ -z "$SIGN_ID" ]; then
+  SIGN_ID="$(security find-identity -p codesigning | awk '/"HyperDeck Code Signing"/ {print $2; exit}')"
+fi
+if [ -n "$SIGN_ID" ] && [ "$SIGN_ID" != "-" ] && security find-identity -p codesigning | grep -q "$SIGN_ID"; then
   codesign --force --deep --sign "$SIGN_ID" "$STAGE_BUNDLE"
 else
   codesign --force --deep --sign - "$STAGE_BUNDLE"

@@ -12,14 +12,14 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
-    name: Build (${{ matrix.label }})
+  build-macos:
+    name: Build macOS (${{ matrix.label }})
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -33,15 +33,16 @@ jobs:
             run_tests: false
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
       - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.label }}
 
@@ -50,26 +51,82 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET"
 
       - name: Build MediaRemoteAdapter framework
         run: bash scripts/build-mediaremote-adapter.sh target/mediaremote
 
       - name: Run release binary smoke test
         if: matrix.run_tests
-        run: python3 scripts/smoke-ci.py target/${{ matrix.target }}/release/hyperdeck
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python3 scripts/smoke-ci.py "target/$TARGET/release/hyperdeck"
+
+      - name: Stage unsigned archive
+        env:
+          TARGET: ${{ matrix.target }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          STAGE="$RUNNER_TEMP/stage-$LABEL"
+          mkdir -p "$STAGE/scripts" "$STAGE/mediaremote"
+          cp "target/$TARGET/release/hyperdeck" "$STAGE/"
+          cp crates/hyperdeck-server/assets/hyperdeck-icon.png "$STAGE/"
+          cp -a target/mediaremote/MediaRemoteAdapter.framework "$STAGE/mediaremote/"
+          install -m 755 target/mediaremote/mediaremote-adapter.pl "$STAGE/mediaremote/"
+          cp README.md LICENSE CONTRIBUTING.md "$STAGE/"
+          cp scripts/install-macos.sh scripts/rollback-macos.sh "$STAGE/scripts/"
+          chmod +x "$STAGE/hyperdeck" "$STAGE/scripts/"*.sh
+          tar -C "$STAGE" -cf "hyperdeck-unsigned-$LABEL.tar" .
+
+      - name: Upload unsigned macOS archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ matrix.label }}
+          path: hyperdeck-unsigned-${{ matrix.label }}.tar
+
+  sign-macos:
+    name: Sign macOS (${{ matrix.label }})
+    needs: build-macos
+    runs-on: macos-15
+    environment: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-arm64
+          - label: macos-x64
+    steps:
+      - name: Download unsigned macOS archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-${{ matrix.label }}
 
       - name: Code-sign binary and MediaRemoteAdapter framework
         env:
+          LABEL: ${{ matrix.label }}
           SIGN_P12_B64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
           SIGN_P12_PW: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
         run: |
-          BIN="target/${{ matrix.target }}/release/hyperdeck"
-          MRA_FW="target/mediaremote/MediaRemoteAdapter.framework"
-          if [ -n "$SIGN_P12_B64" ] && [ -n "$SIGN_P12_PW" ]; then
+          STAGE="$RUNNER_TEMP/stage-$LABEL"
+          mkdir -p "$STAGE"
+          tar -xf "hyperdeck-unsigned-$LABEL.tar" -C "$STAGE"
+          BIN="$STAGE/hyperdeck"
+          MRA_FW="$STAGE/mediaremote/MediaRemoteAdapter.framework"
+          if [ -n "$SIGN_P12_B64" ] || [ -n "$SIGN_P12_PW" ]; then
+            if [ -z "$SIGN_P12_B64" ] || [ -z "$SIGN_P12_PW" ]; then
+              echo "error: both MACOS_SIGNING_P12_BASE64 and MACOS_SIGNING_P12_PASSWORD must be set" >&2
+              exit 1
+            fi
             KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
             P12_FILE="$RUNNER_TEMP/cert.p12"
-            printf '%s' "$SIGN_P12_B64" | base64 --decode > "$P12_FILE"
+            cleanup_macos_signing() {
+              rm -f "$P12_FILE"
+              security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true
+            }
+            trap cleanup_macos_signing EXIT
+            printf '%s' "$SIGN_P12_B64" | tr -d '[:space:]' | base64 --decode > "$P12_FILE"
             security create-keychain -p "temp-pw" "$KEYCHAIN"
             security set-keychain-settings -lut 21600 "$KEYCHAIN"
             security unlock-keychain -p "temp-pw" "$KEYCHAIN"
@@ -77,29 +134,26 @@ jobs:
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "temp-pw" "$KEYCHAIN"
             security list-keychains -d user -s "$KEYCHAIN" login.keychain
             SIGN_ID="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/1\)/ {print $2; exit}')"
+            if [ -z "$SIGN_ID" ]; then
+              SIGN_ID="$(security find-identity -p codesigning "$KEYCHAIN" | awk '/1\)/ {print $2; exit}')"
+            fi
+            if [ -z "$SIGN_ID" ]; then
+              echo "error: no code-signing identity found in imported MACOS_SIGNING_P12_BASE64" >&2
+              exit 1
+            fi
             codesign --force --keychain "$KEYCHAIN" --sign "$SIGN_ID" -i com.prabhat.hyperdeck "$BIN"
             codesign --force --deep --keychain "$KEYCHAIN" --sign "$SIGN_ID" "$MRA_FW"
-            rm -f "$P12_FILE"
+            codesign --verify --deep --strict --verbose=2 "$BIN"
+            codesign --verify --deep --strict --verbose=2 "$MRA_FW"
+            codesign -dvvv "$BIN" 2>&1 | grep -E "Identifier|Authority|TeamIdentifier|Signature"
           else
             codesign --force --sign - -i com.prabhat.hyperdeck "$BIN"
             codesign --force --deep --sign - "$MRA_FW"
           fi
+          tar -C "$STAGE" -czf "hyperdeck-$LABEL.tar.gz" .
 
-      - name: Package release archive
-        run: |
-          STAGE="$RUNNER_TEMP/stage-${{ matrix.label }}"
-          mkdir -p "$STAGE/scripts" "$STAGE/mediaremote"
-          cp "target/${{ matrix.target }}/release/hyperdeck" "$STAGE/"
-          cp crates/hyperdeck-server/assets/hyperdeck-icon.png "$STAGE/"
-          cp -a target/mediaremote/MediaRemoteAdapter.framework "$STAGE/mediaremote/"
-          install -m 755 target/mediaremote/mediaremote-adapter.pl "$STAGE/mediaremote/"
-          cp README.md LICENSE CONTRIBUTING.md "$STAGE/"
-          cp scripts/install-macos.sh scripts/rollback-macos.sh "$STAGE/scripts/"
-          chmod +x "$STAGE/hyperdeck" "$STAGE/scripts/"*.sh
-          tar -C "$STAGE" -czf "hyperdeck-${{ matrix.label }}.tar.gz" .
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload signed macOS archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hyperdeck-${{ matrix.label }}
           path: hyperdeck-${{ matrix.label }}.tar.gz
@@ -109,23 +163,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: apps/hyperdeck-mobile/package-lock.json
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
       - name: Install Android platform 36 and NDK
         run: |
@@ -133,12 +187,13 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: aarch64-linux-android,armv7-linux-androideabi
 
       - name: Cache mobile Cargo dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/hyperdeck-mobile
 
@@ -146,57 +201,122 @@ jobs:
         working-directory: apps/hyperdeck-mobile
         run: |
           npm ci
-          cargo test --workspace
+          cargo test --workspace --locked
 
       - name: Build Android release APK
         working-directory: apps/hyperdeck-mobile
         run: npx tauri android build --apk --target aarch64 --target armv7
 
-      - name: Sign & stage release APK
+      - name: Stage unsigned release APK
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
+          if [ -n "$INPUT_TAG" ]; then
+            VERSION="${INPUT_TAG#v}"
+          elif [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [[ "$GITHUB_REF_NAME" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
             VERSION="$(python3 -c 'import json; print(json.load(open("apps/hyperdeck-mobile/package.json"))["version"])')"
           fi
           RAW_APK="apps/hyperdeck-mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk"
           if [ ! -f "$RAW_APK" ]; then
             RAW_APK="apps/hyperdeck-mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk"
           fi
-          OUT_APK="HyperDeck-${VERSION}.apk"
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          if [ ! -f "$RAW_APK" ]; then
+            echo "error: built release APK not found" >&2
+            exit 1
+          fi
+          cp "$RAW_APK" "HyperDeck-${VERSION}-unsigned.apk"
+
+      - name: Upload unsigned Android APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-android
+          path: HyperDeck-*-unsigned.apk
+
+  sign-android:
+    name: Sign Android Companion APK
+    needs: build-android
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Setup Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android build-tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: build-tools;35.0.0
+
+      - name: Download unsigned Android APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-android
+
+      - name: Sign & verify release APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          RAW_APK="$(find . -maxdepth 1 -name 'HyperDeck-*-unsigned.apk' -print -quit)"
+          if [ -z "$RAW_APK" ] || [ ! -f "$RAW_APK" ]; then
+            echo "error: unsigned APK artifact not found" >&2
+            exit 1
+          fi
+          OUT_APK="$(basename "${RAW_APK%-unsigned.apk}.apk")"
+          if [ -n "$KEYSTORE_B64" ] || [ -n "$KEYSTORE_PASS" ] || [ -n "$KEY_ALIAS" ]; then
+            if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+              echo "error: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS must all be set" >&2
+              exit 1
+            fi
+            KS_FILE="$RUNNER_TEMP/release.jks"
+            ALIGNED_APK="$RUNNER_TEMP/aligned.apk"
+            cleanup_android_signing() {
+              rm -f "$KS_FILE" "$ALIGNED_APK"
+            }
+            trap cleanup_android_signing EXIT
+            printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$KS_FILE"
+            if "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -p 4 "$RAW_APK" >/dev/null 2>&1; then
+              cp "$RAW_APK" "$ALIGNED_APK"
+            else
+              "$ANDROID_HOME/build-tools/35.0.0/zipalign" -p -f 4 "$RAW_APK" "$ALIGNED_APK"
+            fi
+            export EFFECTIVE_KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
-              --ks "$RUNNER_TEMP/release.jks" \
-              --ks-pass "pass:$KEYSTORE_PASS" \
+              --ks "$KS_FILE" \
+              --ks-pass "env:KEYSTORE_PASS" \
               --ks-key-alias "$KEY_ALIAS" \
-              --key-pass "pass:${KEY_PASS:-$KEYSTORE_PASS}" \
+              --key-pass "env:EFFECTIVE_KEY_PASS" \
               --out "$OUT_APK" \
-              "$RAW_APK"
-            rm -f "$RUNNER_TEMP/release.jks"
+              "$ALIGNED_APK"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$OUT_APK"
           else
             cp "$RAW_APK" "$OUT_APK"
           fi
 
-      - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload signed Android APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hyperdeck-android
           path: HyperDeck-*.apk
 
   publish:
     name: Publish GitHub Release
-    needs: [build, build-android]
+    needs: [sign-macos, sign-android]
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
+      - name: Download signed build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: hyperdeck-*
           path: dist
           merge-multiple: true
 
@@ -207,7 +327,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
             dist/hyperdeck-*.tar.gz

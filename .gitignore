@@ -20,3 +20,9 @@ apps/hyperdeck-mobile/tauri-plugin-hyperdeck/android/.tauri
 apps/hyperdeck-mobile/tauri-plugin-hyperdeck/android/build
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+key.properties
