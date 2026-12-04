@@ -21,12 +21,11 @@ cask "hyperdeck" do
 
   # HyperDeck is open source and not notarized (no paid Apple Developer account); its releases are
   # signed with a stable self-signed certificate and published with SHA-256 checksums.
+  # Homebrew runs install steps in a sandbox that may not load LaunchAgents, so open the app
+  # instead: launched by LaunchServices (outside the sandbox) it installs and starts its own agent.
   postflight_steps do
     run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/HyperDeck.app"], must_succeed: false
-    run "{{appdir}}/HyperDeck.app/Contents/MacOS/hyperdeck",
-        args:           ["--setup-agent"],
-        writable_paths: ["Library/LaunchAgents"],
-        writable_base:  :home
+    run "/usr/bin/open", args: ["-g", "{{appdir}}/HyperDeck.app"], must_succeed: false
   end
 
   uninstall launchctl: "com.prabhat.hyperdeck.agent",
