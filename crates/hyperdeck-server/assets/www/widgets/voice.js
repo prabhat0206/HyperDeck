@@ -2,7 +2,7 @@ import { API, D, PANEL_HEADERS, PREVIEW, api, bridge, cfg, curPage, gotoPageRef,
 import { W } from '../registry.js';
 import { every } from './helpers.js';
 import { parseWidgets } from './stack.js';
-import { BACKGROUNDS, CHARACTERS, DEFAULT_BACKGROUND, DEFAULT_CHARACTER, createAnimeAvatar } from './voice-avatar.js';
+import { createAnimeAvatar, registerImportedAvatars } from './voice-avatar.js';
 
 // ---------------------------------------------------------------- OpenClaw Realtime Voice Talk
 // Full-duplex voice talk + live transcript widget for OpenClaw.
@@ -1006,16 +1006,16 @@ function buildCharacterSvg() {
   return tpl.content.firstElementChild;
 }
 
-const AVATAR_STORE_KEY = 'oc:voice-avatar';
-const CHARACTER_STORE_KEY = 'oc:voice-character';
-const BACKGROUND_STORE_KEY = 'oc:voice-background';
-
-// A choice tapped in Voice settings wins only until the widget's own option is changed again.
-function resolvePref(key, optValue, allowed, fallback) {
-  const opt = allowed.includes(optValue) ? optValue : fallback;
-  const saved = store.get(key, null);
-  if (saved && allowed.includes(saved.mode) && saved.opt === opt) return saved.mode;
-  return opt;
+// The avatar (style, character, background, imported models) is chosen in Mac Settings > Voice
+// avatar and arrives with the panel config; the widget has no picker of its own.
+function avatarPrefs() {
+  const va = cfg.voiceAvatar || {};
+  registerImportedAvatars(va);
+  return {
+    mode: va.style === 'classic' ? 'classic' : 'anime',
+    character: va.character || 'lavender',
+    background: va.background || 'sakura',
+  };
 }
 // Matches the `max-height: 180px` container query that docks the action buttons to the right.
 const SHORT_CARD_PX = 180;
@@ -1025,23 +1025,12 @@ W['openclaw-voice'] = {
   create(box, { o, page }) {
     let showTranscript = o.showTranscript !== false;
     let settingsOpen = false;
-    const resolveAvatarMode = () => {
-      // A tap in Voice settings wins only until the widget's own `avatar` option is changed again.
-      const optMode = o.avatar === 'classic' ? 'classic' : 'anime';
-      const saved = store.get(AVATAR_STORE_KEY, null);
-      if (saved && (saved.mode === 'anime' || saved.mode === 'classic') && saved.opt === optMode) return saved.mode;
-      return optMode;
-    };
-    let avatarMode = resolveAvatarMode();
-    const characterIds = Object.keys(CHARACTERS);
-    const backgroundIds = Object.keys(BACKGROUNDS);
-    let characterId = resolvePref(CHARACTER_STORE_KEY, o.character, characterIds, DEFAULT_CHARACTER);
-    let backgroundId = resolvePref(BACKGROUND_STORE_KEY, o.background, backgroundIds, DEFAULT_BACKGROUND);
+    let { mode: avatarMode, character: characterId, background: backgroundId } = avatarPrefs();
     box.classList.toggle('no-transcript', !showTranscript);
     box.dataset.avatar = avatarMode;
 
     // Seed defaults when first mounted or when widget options changed in Settings
-    const optSig = JSON.stringify([o.mode || '', o.sessionKey || '', o.agentId || '', o.handsFree !== false, o.avatar || '', o.character || '', o.background || '', cfg.openclaw?.voiceMode || '', cfg.openclaw?.playbackTarget || '']);
+    const optSig = JSON.stringify([o.mode || '', o.sessionKey || '', o.agentId || '', o.handsFree !== false, cfg.openclaw?.voiceMode || '', cfg.openclaw?.playbackTarget || '']);
     if (optSig !== ctrl.lastOptSig && !isActiveState(getStatus().state)) {
       ctrl.lastOptSig = optSig;
       ctrl.modeTouched = false;
@@ -1169,27 +1158,6 @@ W['openclaw-voice'] = {
     pttBtnMode.title = tp('Push to talk');
     const inputSeg = h('div', 'oc-seg oc-input-mode', vadBtn, pttBtnMode);
 
-    const avatarAnimeBtn = h('button', 'oc-seg-btn', tp('Anime'));
-    avatarAnimeBtn.type = 'button';
-    const avatarClassicBtn = h('button', 'oc-seg-btn', tp('Classic'));
-    avatarClassicBtn.type = 'button';
-    const avatarSeg = h('div', 'oc-seg oc-avatar-seg', avatarAnimeBtn, avatarClassicBtn);
-
-    // Character and background are independent layers; each gets its own picker.
-    const mkSeg = (ids, table, cls) => {
-      const btns = ids.map((id) => {
-        const b = h('button', 'oc-seg-btn', tp(table[id].label));
-        b.type = 'button';
-        b.dataset.val = id;
-        return b;
-      });
-      return { btns, el: h('div', `oc-seg ${cls}`, ...btns) };
-    };
-    const characterSeg = mkSeg(characterIds, CHARACTERS, 'oc-character-seg');
-    const backgroundSeg = mkSeg(backgroundIds, BACKGROUNDS, 'oc-background-seg');
-    const characterField = h('div', 'oc-set-field oc-anime-only', h('span', 'oc-set-lbl', tp('Character')), characterSeg.el);
-    const backgroundField = h('div', 'oc-set-field oc-anime-only', h('span', 'oc-set-lbl', tp('Background')), backgroundSeg.el);
-
     const interruptBtn = h('button', 'oc-btn oc-interrupt', icon('square'), h('span', 'oc-btn-lbl', tp('Interrupt AI')));
     interruptBtn.type = 'button';
 
@@ -1209,10 +1177,7 @@ W['openclaw-voice'] = {
         h('label', 'oc-set-field', h('span', 'oc-set-lbl', tp('Mode')), modeSel),
         h('label', 'oc-set-field', h('span', 'oc-set-lbl', tp('Session')), sessSel),
         h('div', 'oc-set-field', h('span', 'oc-set-lbl', tp('Output')), targetSeg),
-        h('div', 'oc-set-field', h('span', 'oc-set-lbl', tp('Input')), inputSeg),
-        h('div', 'oc-set-field oc-set-span', h('span', 'oc-set-lbl', tp('Avatar')), avatarSeg),
-        characterField,
-        backgroundField),
+        h('div', 'oc-set-field', h('span', 'oc-set-lbl', tp('Input')), inputSeg)),
       h('div', 'oc-settings-actions', interruptBtn, transcriptBtn),
       settingsMeta);
     settingsPane.hidden = true;
@@ -1261,7 +1226,9 @@ W['openclaw-voice'] = {
       settingsOpen = !!open;
       box.classList.toggle('is-settings', settingsOpen);
       settingsPane.hidden = !settingsOpen;
-      body.hidden = settingsOpen;
+      // Covered, not removed: taking a live WebGL canvas out of the layout (display:none) crashes
+      // Android WebView's compositor on some GPUs. CSS hides .oc-body under .is-settings instead.
+      body.setAttribute('aria-hidden', String(settingsOpen));
       settingsBtn.classList.toggle('on', settingsOpen);
       settingsBtn.setAttribute('aria-expanded', String(settingsOpen));
     };
@@ -1325,34 +1292,6 @@ W['openclaw-voice'] = {
       notify();
     });
 
-    const setAvatarMode = (nextMode) => {
-      haptic();
-      avatarMode = nextMode === 'classic' ? 'classic' : 'anime';
-      store.set(AVATAR_STORE_KEY, { mode: avatarMode, opt: o.avatar === 'classic' ? 'classic' : 'anime' });
-      syncAvatarVisibility();
-      render();
-      scheduleFrame();
-    };
-    for (const b of characterSeg.btns) {
-      b.addEventListener('click', () => {
-        haptic();
-        characterId = b.dataset.val;
-        store.set(CHARACTER_STORE_KEY, { mode: characterId, opt: characterIds.includes(o.character) ? o.character : DEFAULT_CHARACTER });
-        animeAvatar.setCharacter(characterId);
-        render();
-      });
-    }
-    for (const b of backgroundSeg.btns) {
-      b.addEventListener('click', () => {
-        haptic();
-        backgroundId = b.dataset.val;
-        store.set(BACKGROUND_STORE_KEY, { mode: backgroundId, opt: backgroundIds.includes(o.background) ? o.background : DEFAULT_BACKGROUND });
-        animeAvatar.setBackground(backgroundId);
-        render();
-      });
-    }
-    avatarAnimeBtn.addEventListener('click', () => setAvatarMode('anime'));
-    avatarClassicBtn.addEventListener('click', () => setAvatarMode('classic'));
 
     muteBtn.addEventListener('click', () => {
       haptic();
@@ -1571,6 +1510,22 @@ W['openclaw-voice'] = {
     };
 
     const render = () => {
+      // Follow Mac Settings > Voice avatar live (new config arrives with the panel state).
+      const prefs = avatarPrefs();
+      if (prefs.mode !== avatarMode) {
+        avatarMode = prefs.mode;
+        syncAvatarVisibility();
+        scheduleFrame();
+      }
+      if (prefs.character !== characterId) {
+        characterId = prefs.character;
+        animeAvatar.setCharacter(characterId);
+      }
+      if (prefs.background !== backgroundId) {
+        backgroundId = prefs.background;
+        animeAvatar.setBackground(backgroundId);
+      }
+      animeAvatar.applyTuning();
       const st = getStatus();
       const state = PREVIEW ? 'idle' : (st.state || 'idle');
       const active = isActiveState(state);
@@ -1671,20 +1626,6 @@ W['openclaw-voice'] = {
       vadBtn.setAttribute('aria-pressed', String(ctrl.handsFree));
       pttBtnMode.classList.toggle('on', !ctrl.handsFree);
       pttBtnMode.setAttribute('aria-pressed', String(!ctrl.handsFree));
-      avatarAnimeBtn.classList.toggle('on', avatarMode === 'anime');
-      avatarAnimeBtn.setAttribute('aria-pressed', String(avatarMode === 'anime'));
-      avatarClassicBtn.classList.toggle('on', avatarMode === 'classic');
-      avatarClassicBtn.setAttribute('aria-pressed', String(avatarMode === 'classic'));
-      characterField.hidden = avatarMode !== 'anime';
-      backgroundField.hidden = avatarMode !== 'anime';
-      for (const b of characterSeg.btns) {
-        b.classList.toggle('on', b.dataset.val === characterId);
-        b.setAttribute('aria-pressed', String(b.dataset.val === characterId));
-      }
-      for (const b of backgroundSeg.btns) {
-        b.classList.toggle('on', b.dataset.val === backgroundId);
-        b.setAttribute('aria-pressed', String(b.dataset.val === backgroundId));
-      }
       interruptBtn.disabled = !active;
       transcriptBtn.classList.toggle('on', showTranscript);
       transcriptBtn.setAttribute('aria-pressed', String(showTranscript));

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Build the OpenClaw Voice avatar packs: characters and backgrounds are separate, swappable layers.
 
-Character "sona"
-  Input: art/voice-avatar/sona/ holds pixel-aligned variants of one painting (same size, framing, pose):
+Character "lavender"
+  Input: art/voice-avatar/lavender/ holds pixel-aligned variants of one painting (same size, framing, pose):
   main.png, eyes-half.png, sleep.png, smile.png, mouth-a.png, mouth-o.png. The character is cut out of
   main.png with rembg's anime matting model (isnet-anime); the matte is cached as matte.png so later
   builds need neither rembg nor the network.
-  Output: www/avatar/characters/sona/character.webp (cut-out, transparent background) plus feathered
-  eye/mouth patches. Patch rectangles must match CHARACTERS.sona.patches in widgets/voice-avatar.js.
+  Output: www/avatar/characters/lavender/character.webp (cut-out, transparent background) plus feathered
+  eye/mouth patches. Patch rectangles must match CHARACTERS.lavender.patches in widgets/voice-avatar.js.
 
 Backgrounds
   sakura:   the painting's own backdrop with the character painted out, widened to 3348x2000 so it can
@@ -27,7 +27,7 @@ from PIL import Image, ImageFilter
 from scipy import ndimage
 
 ROOT = Path(__file__).resolve().parent.parent
-ART = ROOT / "art/voice-avatar/sona"
+ART = ROOT / "art/voice-avatar/lavender"
 WWW = ROOT / "crates/hyperdeck-server/assets/www/avatar"
 
 EYES = (280, 545, 870, 815)  # x0, y0, x1, y1 in painting pixels
@@ -156,7 +156,7 @@ def main() -> None:
     main_img = Image.open(ART / "main.png").convert("RGB")
     alpha = character_matte(main_img)
 
-    char_dir = WWW / "characters/sona"
+    char_dir = WWW / "characters/lavender"
     char_dir.mkdir(parents=True, exist_ok=True)
     character = main_img.copy()
     character.putalpha(Image.fromarray((alpha * 255).astype(np.uint8)))
@@ -184,7 +184,7 @@ def main() -> None:
             comp = img.convert("RGBA")
             comp.alpha_composite(character, ((WIDE[0] - main_img.width) // 2, 0))
             comp.resize((WIDE[0] // 4, WIDE[1] // 4)).save(args.preview / f"preview-{name}.png")
-    print(f"wrote character sona ({len(PATCHES) + 1} files) and backgrounds: {', '.join(backgrounds)}")
+    print(f"wrote character lavender ({len(PATCHES) + 1} files) and backgrounds: {', '.join(backgrounds)}")
 
 
 if __name__ == "__main__":

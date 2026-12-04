@@ -2583,3 +2583,23 @@ html.beat-2 .w-openclaw-voice[data-avatar="anime"] .oc-char-btn.is-pulsing .oc-c
 }
 .oc-pp-base { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; -webkit-user-select: none; user-select: none; }
 .oc-pp-patch { position: absolute; display: block; will-change: opacity; -webkit-user-select: none; user-select: none; }
+/* 3D VRM character layer (voice-avatar-3d.js): transparent canvas over the background layer. */
+.oc-vrm-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.oc-anime-stage.is-loading .oc-vrm-canvas { opacity: 0; }
+.oc-vrm-canvas { transition: opacity .5s ease; }
+@container (max-height: 300px) {
+  .w-openclaw-voice[data-avatar="anime"] .oc-orb-caption { -webkit-line-clamp: 1; line-clamp: 1; }
+}
+
+/* 3D characters: no backdrop blur over the WebGL canvas (costly on phone GPUs, and it samples the
+   canvas surface); slightly more opaque glass keeps the controls legible instead. */
+.w-openclaw-voice:has(.oc-anime-stage.is-3d) :is(.oc-icon-btn, .oc-btn, .oc-pill, .oc-orb-caption, .oc-conv, .oc-settings) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.w-openclaw-voice:has(.oc-anime-stage.is-3d) :is(.oc-icon-btn, .oc-btn) { background-color: rgba(14, 10, 26, .66); }
+.w-openclaw-voice:has(.oc-anime-stage.is-3d) .oc-orb-caption { background: rgba(14, 10, 26, .6); }
+.w-openclaw-voice:has(.oc-anime-stage.is-3d) .oc-conv { background: rgba(14, 10, 26, .78); }
+
+/* Voice settings cover the character rather than removing it from the layout (see voice.js). */
+.w-openclaw-voice.is-settings .oc-body { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
