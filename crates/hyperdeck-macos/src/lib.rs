@@ -11,6 +11,8 @@ pub mod dock;
 #[cfg(target_os = "macos")]
 pub mod input;
 #[cfg(target_os = "macos")]
+pub mod launch_agent;
+#[cfg(target_os = "macos")]
 pub mod lock;
 #[cfg(target_os = "macos")]
 pub mod menubar;

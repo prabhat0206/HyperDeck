@@ -25,6 +25,8 @@ unsafe extern "C" {
         err_buf: *mut c_char,
         err_len: usize,
     ) -> c_int;
+    fn pb_service_status(plist_name_utf8: *const c_char) -> c_int;
+    fn pb_service_open_login_items();
 }
 
 struct MenuCtx {
@@ -147,14 +149,116 @@ pub fn register_bundle_agent(plist_name: &str) -> Result<(), String> {
     }
 }
 
+/// `SMAppService.status` of the agent plist bundled in `Contents/Library/LaunchAgents`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStatus {
+    NotRegistered,
+    Enabled,
+    /// Registered, but the user must allow it in System Settings > General > Login Items.
+    RequiresApproval,
+    /// Not known to Background Task Management yet. A never-registered agent reports this (not
+    /// `NotRegistered`) on a fresh login-items database.
+    NotFound,
+    Unknown,
+}
+
+pub fn bundle_agent_status(plist_name: &str) -> AgentStatus {
+    let Ok(c_name) = CString::new(plist_name) else {
+        return AgentStatus::Unknown;
+    };
+    match unsafe { pb_service_status(c_name.as_ptr()) } {
+        0 => AgentStatus::NotRegistered,
+        1 => AgentStatus::Enabled,
+        2 => AgentStatus::RequiresApproval,
+        3 => AgentStatus::NotFound,
+        _ => AgentStatus::Unknown,
+    }
+}
+
+pub fn open_login_items_settings() {
+    unsafe { pb_service_open_login_items() }
+}
+
+/// What a launch of the HyperDeck binary should do about the background agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstLaunch {
+    /// Start the agent in this process (launchd start, or a command-line / development run).
+    RunHere,
+    /// Opened from Applications without a LaunchAgent for this binary: install it, let launchd run it.
+    SetupAgent,
+    /// The LaunchAgent exists for this binary: make sure it runs, then just show Settings.
+    StartAgent,
+    /// Opened from a DMG, Downloads or a translocated copy: run for now, don't install this path.
+    RunInPlace,
+}
+
+/// True for a HyperDeck.app installed in /Applications or ~/Applications (not a DMG/translocated copy).
+pub fn is_installed_app(exe: &std::path::Path, home: Option<&std::path::Path>) -> bool {
+    let s = exe.to_string_lossy();
+    if !s.contains(".app/Contents/MacOS/") || s.contains("/AppTranslocation/") {
+        return false;
+    }
+    if s.starts_with("/Applications/") {
+        return true;
+    }
+    home.is_some_and(|h| exe.starts_with(h.join("Applications")))
+}
+
+/// Decide how a launch should treat the background agent; pure so it can be unit-tested.
+/// `plain_launch` is true when there are no command-line arguments (a Finder/Dock open), and
+/// `agent_installed` when the LaunchAgent already starts exactly this binary.
+pub fn first_launch_action(
+    agent_installed: bool,
+    exe: &std::path::Path,
+    home: Option<&std::path::Path>,
+    as_agent: bool,
+    plain_launch: bool,
+) -> FirstLaunch {
+    if as_agent || !plain_launch || !exe.to_string_lossy().contains(".app/Contents/MacOS/") {
+        return FirstLaunch::RunHere;
+    }
+    if !is_installed_app(exe, home) {
+        return FirstLaunch::RunInPlace;
+    }
+    if agent_installed {
+        FirstLaunch::StartAgent
+    } else {
+        FirstLaunch::SetupAgent
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn menubar_stop_and_purge_are_safe_when_idle() {
         request_menu_bar_stop();
         let _ = purge_unused_memory();
+    }
+
+    #[test]
+    fn first_launch_sets_up_only_for_plain_opens_of_an_installed_app() {
+        let app = Path::new("/Applications/HyperDeck.app/Contents/MacOS/hyperdeck");
+        let home = Path::new("/Users/me");
+        let user_app = Path::new("/Users/me/Applications/HyperDeck.app/Contents/MacOS/hyperdeck");
+        let dmg = Path::new("/Volumes/HyperDeck/HyperDeck.app/Contents/MacOS/hyperdeck");
+        let moved = Path::new("/private/var/folders/x/AppTranslocation/AB12/d/HyperDeck.app/Contents/MacOS/hyperdeck");
+        let dev = Path::new("/Users/me/src/HyperDeck/target/release/hyperdeck");
+        use FirstLaunch::*;
+
+        assert_eq!(first_launch_action(false, app, Some(home), false, true), SetupAgent);
+        assert_eq!(first_launch_action(false, user_app, Some(home), false, true), SetupAgent);
+        assert_eq!(first_launch_action(true, app, Some(home), false, true), StartAgent);
+        // launchd starts and command-line runs never touch the agent
+        assert_eq!(first_launch_action(false, app, Some(home), true, true), RunHere);
+        assert_eq!(first_launch_action(false, app, Some(home), false, false), RunHere);
+        assert_eq!(first_launch_action(false, dev, Some(home), false, true), RunHere);
+        // a DMG or a translocated quarantine copy runs without installing its throwaway path
+        assert_eq!(first_launch_action(false, dmg, Some(home), false, true), RunInPlace);
+        assert_eq!(first_launch_action(false, moved, Some(home), false, true), RunInPlace);
+        assert!(!is_installed_app(user_app, None));
     }
 }
 

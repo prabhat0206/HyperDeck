@@ -363,3 +363,27 @@ int pb_service_unregister_agent(const char *plist_name_utf8, char *err_buf, size
         return -1;
     }
 }
+
+// SMAppService status for the bundled agent plist: 0 not registered, 1 enabled, 2 requires the
+// user's approval in System Settings > Login Items, 3 not found; -1 when SMAppService is unavailable.
+int pb_service_status(const char *plist_name_utf8) {
+    @autoreleasepool {
+        if (!plist_name_utf8 || !*plist_name_utf8) {
+            return -1;
+        }
+        if (@available(macOS 13.0, *)) {
+            NSString *name = [NSString stringWithUTF8String:plist_name_utf8];
+            SMAppService *svc = [SMAppService agentServiceWithPlistName:name];
+            return (int)svc.status;
+        }
+        return -1;
+    }
+}
+
+void pb_service_open_login_items(void) {
+    @autoreleasepool {
+        if (@available(macOS 13.0, *)) {
+            [SMAppService openSystemSettingsLoginItems];
+        }
+    }
+}

@@ -52,9 +52,11 @@ use hyperdeck_macos::command_runner::CommandRunner;
 use hyperdeck_macos::dictation::Dictation;
 use hyperdeck_macos::input::{KeySender, MacKeyboard};
 use hyperdeck_macos::lock::{MacIdleProvider, MacSessionLock};
+use hyperdeck_macos::launch_agent;
 use hyperdeck_macos::menubar::{
-    can_run_menu_bar, menu_bar_wanted, register_bundle_agent, request_menu_bar_stop, run_menu_bar,
-    unregister_bundle_agent,
+    bundle_agent_status, can_run_menu_bar, first_launch_action, menu_bar_wanted,
+    open_login_items_settings, request_menu_bar_stop, run_menu_bar, unregister_bundle_agent,
+    AgentStatus, FirstLaunch,
 };
 use hyperdeck_macos::pasteboard::LazyPasteboard;
 use hyperdeck_macos::privacy::PrivacyMonitor;
@@ -146,6 +148,8 @@ struct CliArgs {
     restart_wait: bool,
     register_agent: Option<String>,
     unregister_agent: Option<String>,
+    /// `--setup-agent`: (re-)register the bundled agent and wait until it serves (installers).
+    setup_agent: bool,
     raw_args: Vec<String>,
 }
 
@@ -159,6 +163,7 @@ fn parse_cli() -> Result<CliArgs, String> {
     let mut restart_wait = false;
     let mut register_agent: Option<String> = None;
     let mut unregister_agent: Option<String> = None;
+    let mut setup_agent = false;
 
     let mut i = 0;
     while i < raw_args.len() {
@@ -225,6 +230,10 @@ fn parse_cli() -> Result<CliArgs, String> {
                 };
                 unregister_agent = Some(name);
             }
+            "--setup-agent" => {
+                setup_agent = true;
+                i += 1;
+            }
             _ => {
                 i += 1;
             }
@@ -239,6 +248,7 @@ fn parse_cli() -> Result<CliArgs, String> {
         restart_wait,
         register_agent,
         unregister_agent,
+        setup_agent,
         raw_args,
     })
 }
@@ -253,6 +263,125 @@ fn runs_under_launchd() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         false
+    }
+}
+
+/// The LaunchAgent plist shipped in `Contents/Library/LaunchAgents` (see scripts/package-macos.sh).
+const AGENT_PLIST_NAME: &str = "com.prabhat.hyperdeck.agent.plist";
+const AGENT_LABEL: &str = "com.prabhat.hyperdeck.agent";
+
+/// True when this process is the background agent started by launchd. `runs_under_launchd()` is
+/// not enough: Finder/Dock opens also have launchd as parent and an `application.*` XPC name.
+fn launched_as_agent() -> bool {
+    std::env::var("HYPERDECK_LAUNCHD").as_deref() == Ok("1")
+        || std::env::var("XPC_SERVICE_NAME").as_deref() == Ok(AGENT_LABEL)
+}
+
+fn wait_for_port(port: u16, within: Duration) -> bool {
+    let addr = std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    false
+}
+
+fn open_settings(port: u16) {
+    let _ = std::process::Command::new("open")
+        .arg(format!("http://127.0.0.1:{}/", port))
+        .spawn();
+}
+
+enum SetupOutcome {
+    Running,
+    NeedsApproval,
+    Failed(String),
+}
+
+/// Install the per-user LaunchAgent for this binary and wait until it serves on `port`. Also used
+/// after an update: reloading the job restarts it on the new binary. Older installs registered the
+/// agent through SMAppService; that registration is removed first so only one agent runs.
+fn setup_agent(port: u16) -> SetupOutcome {
+    let Ok(exe) = std::env::current_exe() else {
+        return SetupOutcome::Failed("cannot locate the HyperDeck binary".into());
+    };
+    let exe = exe.canonicalize().unwrap_or(exe);
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return SetupOutcome::Failed("HOME is not set".into());
+    };
+    if matches!(bundle_agent_status(AGENT_PLIST_NAME), AgentStatus::Enabled | AgentStatus::RequiresApproval) {
+        let _ = unregister_bundle_agent(AGENT_PLIST_NAME);
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    if let Err(e) = launch_agent::install(&exe, &home) {
+        // A LaunchAgent switched off in System Settings > General > Login Items refuses to load.
+        if e.contains("not permitted") || e.contains("disabled") {
+            return SetupOutcome::NeedsApproval;
+        }
+        return SetupOutcome::Failed(e);
+    }
+    if wait_for_port(port, Duration::from_secs(20)) {
+        SetupOutcome::Running
+    } else {
+        SetupOutcome::Failed("the agent did not answer on the local port".into())
+    }
+}
+
+/// Stop and remove the background agent (both the LaunchAgent and any old SMAppService entry).
+fn remove_agent() {
+    let _ = unregister_bundle_agent(AGENT_PLIST_NAME);
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        launch_agent::remove(&home);
+    }
+}
+
+/// A plain open of HyperDeck.app from Finder/Dock sets up or starts the background agent itself, so
+/// a downloaded app needs no Terminal step. Returns true when this process should exit afterwards
+/// (the launchd-managed agent takes over).
+fn handle_first_launch(cli: &CliArgs) -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let exe = exe.canonicalize().unwrap_or(exe);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let installed = home.as_deref().is_some_and(|h| launch_agent::installed_for(&exe, h));
+    match first_launch_action(installed, &exe, home.as_deref(), launched_as_agent(), cli.raw_args.is_empty()) {
+        FirstLaunch::RunHere => false,
+        FirstLaunch::RunInPlace => {
+            eprintln!("HyperDeck is running from {}; move HyperDeck.app to Applications so it can start in the background.", exe.display());
+            false
+        }
+        FirstLaunch::StartAgent => {
+            if !wait_for_port(cli.port, Duration::from_millis(500)) {
+                let _ = launch_agent::kickstart();
+            }
+            if wait_for_port(cli.port, Duration::from_secs(10)) {
+                open_settings(cli.port);
+                return true;
+            }
+            finish_setup(cli.port)
+        }
+        FirstLaunch::SetupAgent => finish_setup(cli.port),
+    }
+}
+
+fn finish_setup(port: u16) -> bool {
+    match setup_agent(port) {
+        SetupOutcome::Running => {
+            open_settings(port);
+            true
+        }
+        SetupOutcome::NeedsApproval => {
+            open_login_items_settings();
+            true
+        }
+        SetupOutcome::Failed(e) => {
+            eprintln!("HyperDeck background agent did not start ({}); running in this window instead", e);
+            false
+        }
     }
 }
 
@@ -965,18 +1094,22 @@ fn main() {
         }
     };
 
-    if let Some(ref plist_name) = cli.register_agent {
-        if let Err(e) = register_bundle_agent(plist_name) {
-            eprintln!("could not register HyperDeck background agent: {}", e);
-            std::process::exit(1);
+    if cli.setup_agent || cli.register_agent.is_some() {
+        match setup_agent(cli.port) {
+            SetupOutcome::Running => return,
+            SetupOutcome::NeedsApproval => {
+                eprintln!("HyperDeck needs your approval: allow it in System Settings > General > Login Items");
+                open_login_items_settings();
+                std::process::exit(3);
+            }
+            SetupOutcome::Failed(e) => {
+                eprintln!("could not start HyperDeck background agent: {}", e);
+                std::process::exit(1);
+            }
         }
-        return;
     }
-    if let Some(ref plist_name) = cli.unregister_agent {
-        if let Err(e) = unregister_bundle_agent(plist_name) {
-            eprintln!("could not unregister HyperDeck background agent: {}", e);
-            std::process::exit(1);
-        }
+    if cli.unregister_agent.is_some() {
+        remove_agent();
         return;
     }
 
@@ -989,6 +1122,10 @@ fn main() {
             }
         }
         println!("{}", paths.install_dir.display());
+        return;
+    }
+
+    if handle_first_launch(&cli) {
         return;
     }
 

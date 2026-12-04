@@ -107,118 +107,31 @@ if [ -f "$LEGACY_PLIST" ]; then
 fi
 
 echo "==> Packaging HyperDeck.app bundle in $APP_BUNDLE"
-STAGE_PARENT="$(dirname "$APP_BUNDLE")"
-mkdir -p "$STAGE_PARENT"
-STAGE_BUNDLE="$STAGE_PARENT/.HyperDeck.app.tmp"
-rm -rf "$STAGE_BUNDLE"
-mkdir -p \
-  "$STAGE_BUNDLE/Contents/MacOS" \
-  "$STAGE_BUNDLE/Contents/Resources" \
-  "$STAGE_BUNDLE/Contents/Frameworks" \
-  "$STAGE_BUNDLE/Contents/Library/LaunchAgents"
-install -m 755 "$BIN_SRC" "$STAGE_BUNDLE/Contents/MacOS/hyperdeck"
-cp -a "$MRA_STAGE_DIR/MediaRemoteAdapter.framework" "$STAGE_BUNDLE/Contents/Frameworks/MediaRemoteAdapter.framework"
-install -m 755 "$MRA_STAGE_DIR/mediaremote-adapter.pl" "$STAGE_BUNDLE/Contents/Resources/mediaremote-adapter.pl"
-
-if command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
-  ICONSET_TMP="$(mktemp -d "${TMPDIR:-/tmp}/hyperdeck-iconset.XXXXXX")"
-  ICON_PNG="$ICONSET_TMP/base.png"
-  ICONSET_DIR="$ICONSET_TMP/HyperDeck.iconset"
-  mkdir -p "$ICONSET_DIR"
-  HAVE_ICON_PNG=0
-  if [ -f "$ICON_PNG_SRC" ]; then
-    cp "$ICON_PNG_SRC" "$ICON_PNG"
-    HAVE_ICON_PNG=1
-  elif [ -f "$ICO_SRC" ] && python3 - "$ICO_SRC" "$ICON_PNG" <<'PY'
-import pathlib, struct, sys
-ico = pathlib.Path(sys.argv[1]).read_bytes()
-if len(ico) < 6 or ico[2] != 1 or ico[3] != 0:
-    sys.exit(1)
-count = ico[4] | (ico[5] << 8)
-best, best_w = None, 0
-for i in range(count):
-    off = 6 + i * 16
-    if off + 16 > len(ico):
-        break
-    size, data_off = struct.unpack_from("<II", ico, off + 8)
-    if size >= 24 and data_off + size <= len(ico) and ico[data_off:data_off + 2] == b"\x89P":
-        w = struct.unpack_from(">I", ico, data_off + 16)[0]
-        if w > best_w:
-            best_w = w
-            best = ico[data_off:data_off + size]
-if not best:
-    sys.exit(1)
-pathlib.Path(sys.argv[2]).write_bytes(best)
-PY
-  then
-    HAVE_ICON_PNG=1
-  fi
-  if [ "$HAVE_ICON_PNG" -eq 1 ]; then
-    for spec in "icon_16x16.png:16" "icon_16x16@2x.png:32" "icon_32x32.png:32" "icon_32x32@2x.png:64" "icon_128x128.png:128" "icon_128x128@2x.png:256" "icon_256x256.png:256" "icon_256x256@2x.png:512" "icon_512x512.png:512" "icon_512x512@2x.png:1024"; do
-      name="${spec%%:*}"
-      px="${spec##*:}"
-      sips -z "$px" "$px" "$ICON_PNG" --out "$ICONSET_DIR/$name" >/dev/null 2>&1 || true
-    done
-    iconutil -c icns "$ICONSET_DIR" -o "$STAGE_BUNDLE/Contents/Resources/HyperDeck.icns" 2>/dev/null || true
-  fi
-  rm -rf "$ICONSET_TMP"
-fi
-
-python3 - "$STAGE_BUNDLE/Contents/Info.plist" "$STAGE_BUNDLE/Contents/Library/LaunchAgents/$AGENT_PLIST_NAME" "$BUNDLE_ID" "$AGENT_LABEL" "$VERSION" <<'PY'
-import pathlib, plistlib, sys
-
-info_path = pathlib.Path(sys.argv[1])
-agent_plist_path = pathlib.Path(sys.argv[2])
-bundle_id = sys.argv[3]
-agent_label = sys.argv[4]
-version = sys.argv[5]
-
-info = {
-    "CFBundleDevelopmentRegion": "en",
-    "CFBundleExecutable": "hyperdeck",
-    "CFBundleIdentifier": bundle_id,
-    "CFBundleName": "HyperDeck",
-    "CFBundleDisplayName": "HyperDeck",
-    "CFBundleIconFile": "HyperDeck",
-    "CFBundleInfoDictionaryVersion": "6.0",
-    "CFBundlePackageType": "APPL",
-    "CFBundleShortVersionString": version,
-    "CFBundleVersion": version,
-    "LSUIElement": True,
-    "LSMinimumSystemVersion": "13.0",
-    "NSHighResolutionCapable": True,
-}
-with info_path.open("wb") as f:
-    plistlib.dump(info, f, sort_keys=False)
-
-agent = {
-    "Label": agent_label,
-    "BundleProgram": "Contents/MacOS/hyperdeck",
-    "RunAtLoad": True,
-    "KeepAlive": {"SuccessfulExit": False},
-    "ProcessType": "Interactive",
-    "EnvironmentVariables": {
-        "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-    },
-}
-with agent_plist_path.open("wb") as f:
-    plistlib.dump(agent, f, sort_keys=False)
-PY
-
 if [ -z "$SIGN_ID" ]; then
   SIGN_ID="$(security find-identity -v -p codesigning | awk '/"HyperDeck Code Signing"/ {print $2; exit}')"
 fi
 if [ -z "$SIGN_ID" ]; then
   SIGN_ID="$(security find-identity -p codesigning | awk '/"HyperDeck Code Signing"/ {print $2; exit}')"
 fi
-if [ -n "$SIGN_ID" ] && [ "$SIGN_ID" != "-" ] && security find-identity -p codesigning | grep -q "$SIGN_ID"; then
-  codesign --force --deep --sign "$SIGN_ID" "$STAGE_BUNDLE"
-else
-  codesign --force --deep --sign - "$STAGE_BUNDLE"
+if [ -z "$SIGN_ID" ] || [ "$SIGN_ID" = "-" ] || ! security find-identity -p codesigning | grep -q "$SIGN_ID"; then
+  SIGN_ID="-"
 fi
+STAGE_PARENT="$(dirname "$APP_BUNDLE")"
+mkdir -p "$STAGE_PARENT"
+STAGE_DIR="$(mktemp -d "$STAGE_PARENT/.HyperDeck.stage.XXXXXX")"
+ICON_ARGS=()
+[ -f "$ICON_PNG_SRC" ] && ICON_ARGS=(--icon "$ICON_PNG_SRC")
+bash "$ROOT/scripts/package-macos.sh" \
+  --bin "$BIN_SRC" \
+  --mediaremote "$MRA_STAGE_DIR" \
+  ${ICON_ARGS[@]+"${ICON_ARGS[@]}"} \
+  --version "$VERSION" \
+  --out "$STAGE_DIR" \
+  --sign "$SIGN_ID"
 
 rm -rf "$APP_BUNDLE"
-mv "$STAGE_BUNDLE" "$APP_BUNDLE"
+mv "$STAGE_DIR/HyperDeck.app" "$APP_BUNDLE"
+rmdir "$STAGE_DIR" 2>/dev/null || true
 
 if [ -x "$LSREGISTER" ]; then
   "$LSREGISTER" -f "$APP_BUNDLE" >/dev/null 2>&1 || true
