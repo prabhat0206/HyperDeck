@@ -21,16 +21,21 @@ cask "hyperdeck" do
 
   # HyperDeck is open source and not notarized (no paid Apple Developer account); its releases are
   # signed with a stable self-signed certificate and published with SHA-256 checksums.
-  # Homebrew runs install steps in a sandbox that may not load LaunchAgents, so open the app
-  # instead: launched by LaunchServices (outside the sandbox) it installs and starts its own agent.
+  # Homebrew runs install steps in a sandbox that can neither load LaunchAgents nor open apps, so the
+  # cask only clears quarantine; the first launch from Applications sets up the background agent.
   postflight_steps do
     run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/HyperDeck.app"], must_succeed: false
-    run "/usr/bin/open", args: ["-g", "{{appdir}}/HyperDeck.app"], must_succeed: false
   end
 
   uninstall launchctl: "com.prabhat.hyperdeck.agent",
             quit:      "com.prabhat.hyperdeck",
             delete:    "~/Library/LaunchAgents/com.prabhat.hyperdeck.agent.plist"
+
+  caveats <<~EOS
+    Open HyperDeck once to start it:
+      open -a HyperDeck
+    It then runs in the background at login and opens Settings in your browser.
+  EOS
 
   zap trash: [
     "~/Library/Application Support/HyperDeck",

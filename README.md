@@ -51,6 +51,7 @@ HyperDeck runs on **Apple Silicon Macs with macOS 13 (Ventura) or newer**, plus 
 
 ```sh
 brew install --cask prabhat0206/tap/hyperdeck
+open -a HyperDeck   # first launch starts the background agent and opens Settings
 ```
 
 **One-line installer.** It downloads the latest release, checks it against the release's `SHA256SUMS.txt`, installs `/Applications/HyperDeck.app` and starts it:

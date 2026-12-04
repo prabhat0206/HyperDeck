@@ -227,11 +227,8 @@ jobs:
             packaging/homebrew/hyperdeck.rb > "$TAP/Casks/hyperdeck.rb"
           brew style "$TAP/Casks/hyperdeck.rb"
           brew install --cask hyperdeck/ci/hyperdeck
-          # The app opened by the cask sets up its LaunchAgent itself; give it time to come up.
-          for _ in $(seq 1 60); do
-            curl -fsS -o /dev/null http://127.0.0.1:8765/api/info && break
-            sleep 0.5
-          done
+          # As the caveat tells users: the first launch from Applications sets up the LaunchAgent.
+          open -g /Applications/HyperDeck.app
           diag() {
             echo "--- diagnostics"
             ls -la "$HOME/Library/LaunchAgents" || true
@@ -240,10 +237,14 @@ jobs:
             tail -30 "$HOME/Library/Application Support/HyperDeck/agent.log" 2>/dev/null || true
           }
           trap diag EXIT
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://127.0.0.1:8765/api/info && break
+            sleep 0.5
+          done
           curl -fsS http://127.0.0.1:8765/api/info | head -c 300; echo
           test -f "$HOME/Library/LaunchAgents/com.prabhat.hyperdeck.agent.plist"
           launchctl print "gui/$(id -u)/com.prabhat.hyperdeck.agent" | grep -E "state = running"
-          # The agent must be the launchd job, not the copy the cask opened.
+          # The agent must be the launchd job, not the copy opened above.
           AGENT_PID="$(launchctl print "gui/$(id -u)/com.prabhat.hyperdeck.agent" | awk '/^\tpid = / {print $3; exit}')"
           test -n "$AGENT_PID"
           trap - EXIT
