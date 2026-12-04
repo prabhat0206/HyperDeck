@@ -187,6 +187,7 @@ jobs:
         working-directory: apps/hyperdeck-mobile
         run: |
           npm ci
+          npm run sync
           cargo test --workspace --locked
 
       - name: Build Android release APK

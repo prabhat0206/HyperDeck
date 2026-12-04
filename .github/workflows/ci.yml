@@ -118,6 +118,7 @@ jobs:
         working-directory: apps/hyperdeck-mobile
         run: |
           npm ci
+          npm run sync
           RUSTFLAGS="-D warnings" cargo test --workspace --locked
 
       - name: Build Android debug APK
