@@ -31,15 +31,15 @@ cask "hyperdeck" do
             quit:      "com.prabhat.hyperdeck",
             delete:    "~/Library/LaunchAgents/com.prabhat.hyperdeck.agent.plist"
 
-  caveats <<~EOS
-    Open HyperDeck once to start it:
-      open -a HyperDeck
-    It then runs in the background at login and opens Settings in your browser.
-  EOS
-
   zap trash: [
     "~/Library/Application Support/HyperDeck",
     "~/Library/Caches/com.prabhat.hyperdeck",
     "~/Library/Logs/HyperDeck",
   ]
+
+  caveats <<~EOS
+    Open HyperDeck once to start it:
+      open -a HyperDeck
+    It then runs in the background at login and opens Settings in your browser.
+  EOS
 end
