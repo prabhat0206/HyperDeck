@@ -255,7 +255,8 @@ jobs:
             echo "error: unsigned APK artifact not found" >&2
             exit 1
           fi
-          OUT_APK="$(basename "${RAW_APK%-unsigned.apk}.apk")"
+          mkdir -p signed
+          OUT_APK="signed/$(basename "${RAW_APK%-unsigned.apk}.apk")"
           if [ -n "$KEYSTORE_B64" ] || [ -n "$KEYSTORE_PASS" ] || [ -n "$KEY_ALIAS" ]; then
             if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ]; then
               echo "error: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS must all be set" >&2
@@ -285,12 +286,13 @@ jobs:
           else
             cp "$RAW_APK" "$OUT_APK"
           fi
+          rm -f "$RAW_APK"
 
       - name: Upload signed Android APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hyperdeck-android
-          path: HyperDeck-*.apk
+          path: signed/HyperDeck-*.apk
 
   publish:
     name: Publish GitHub Release
