@@ -404,6 +404,7 @@ async fn setup_fixture() -> TestFixture {
         phones,
         batteries,
         wallpaper: Arc::new(WallpaperStore::new(dir.clone())),
+        avatars: Arc::new(hyperdeck_core::avatar_store::AvatarStore::new(dir.join("avatars"))),
         icons: Arc::new(ShortcutIconUploads::new(dir.join("icons"))),
         state_signal,
         state_frames: Arc::new(StateFrameCache::new(100)),

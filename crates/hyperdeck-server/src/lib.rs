@@ -3,6 +3,7 @@ pub mod assets;
 pub mod gate;
 pub mod listeners;
 pub mod proxy;
+pub mod routes_avatar;
 pub mod routes_bridge;
 pub mod routes_core;
 pub mod routes_extras;
@@ -42,6 +43,16 @@ pub fn build_router(state: AppState) -> Router {
                 .delete(routes_core::delete_settings_wallpaper),
         )
         .route("/api/wallpaper", get(routes_core::get_wallpaper))
+        .route(
+            "/api/settings/avatar/character",
+            post(routes_avatar::post_avatar_character).delete(routes_avatar::delete_avatar_character),
+        )
+        .route(
+            "/api/settings/avatar/background",
+            post(routes_avatar::post_avatar_background).delete(routes_avatar::delete_avatar_background),
+        )
+        .route("/api/avatar/character", get(routes_avatar::get_avatar_character))
+        .route("/api/avatar/background", get(routes_avatar::get_avatar_background))
         .route("/api/shortcuts/icon", get(routes_core::get_shortcut_icon))
         .route(
             "/api/settings/shortcut-icon",

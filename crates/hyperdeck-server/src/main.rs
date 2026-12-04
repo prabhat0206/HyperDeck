@@ -5,6 +5,7 @@ use hyperdeck_bridge::mac_notifier::{FallbackNotifier, MacAppNotifier, MacNotifi
 use hyperdeck_bridge::notification_bridge::NotificationBridge;
 use hyperdeck_core::config::{AgentConfig, ConfigStore, Shortcut};
 use hyperdeck_core::helpers::ValueRateGate;
+use hyperdeck_core::avatar_store::AvatarStore;
 use hyperdeck_core::media_stores::{ShortcutIconUploads, WallpaperStore};
 use hyperdeck_core::pairing::PairingCodes;
 use hyperdeck_core::paths::{try_write_ignored_usb, AppPaths, VERSION};
@@ -694,6 +695,7 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
         phones,
         batteries,
         wallpaper: Arc::new(WallpaperStore::new(paths.config_dir.clone())),
+        avatars: Arc::new(AvatarStore::new(paths.config_dir.join("avatars"))),
         icons: Arc::new(ShortcutIconUploads::new(paths.icons_dir())),
         state_signal,
         state_frames: Arc::new(StateFrameCache::new(100)),

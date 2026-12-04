@@ -1574,6 +1574,26 @@ html.mac-ui .idx-title-btn { padding: 6px 10px; }
         </div>
       </div>
 
+      <div class="card" data-area="ai" id="voiceAvatarCard">
+        <h3>Voice avatar</h3>
+        <p class="hint" style="margin:0 0 12px">The character on the OpenClaw Voice widget. Import your own 3D model (<code>.vrm</code> from VRoid Studio or Blender) or a background picture; files stay on this Mac and are sent only to your own phone. The character and background are picked separately.</p>
+        <div class="grid2">
+          <div class="field"><label for="vaStyle">Style</label><select id="vaStyle" data-bind="voiceAvatar.style"><option value="anime">Character (painted or 3D)</option><option value="classic">Classic robot</option></select></div>
+          <div class="field"><label for="vaCharacter">Character</label><select id="vaCharacter"></select></div>
+          <div class="field"><label for="vaBackground">Background</label><select id="vaBackground"></select></div>
+        </div>
+        <div class="row" style="margin:6px 0 10px;gap:8px;flex-wrap:wrap;align-items:center">
+          <input type="file" id="vaCharacterFile" accept=".vrm" style="display:none">
+          <input type="file" id="vaBackgroundFile" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" style="display:none">
+          <button class="btn sm" type="button" id="vaImportCharacter">Import 3D character (.vrm)…</button>
+          <button class="btn sm" type="button" id="vaImportBackground">Import background…</button>
+          <span class="hint" id="vaStatus" role="status"></span>
+        </div>
+        <div id="vaCharacters"></div>
+        <div id="vaBackgrounds"></div>
+        <span class="hint">Models up to 80 MB, pictures up to 12 MB (JPEG, PNG or WEBP; wide pictures fit every widget size). Imports are saved at once; names and tuning are saved with the other settings. Make sure a model's licence lets you use it.</span>
+      </div>
+
       <div class="card" data-area="device" id="bridgeCard" style="display:none">
         <h3 data-i18n="s.bridge.title">Phone bridge</h3>
         <p class="hint" style="margin:0 0 12px" data-i18n="s.bridge.hint">Share what you copy between this Mac and the paired phone (off by default). The text goes only to your own phone over the HyperDeck link and is not stored. The companion app has its own Phone bridge switch, and both must be on.</p>
@@ -4142,6 +4162,84 @@ async function renderMqttState() {
 }
 setInterval(renderMqttState, 3000);
 // OpenClaw write-only token/password + live connection & talk catalog helpers
+// ---- Voice avatar (character + background for the OpenClaw Voice widget)
+const VA_BUILTIN_CHARACTERS = [['lavender', 'Lavender (painted)'], ['sample3d', '3D Sample']];
+const VA_BUILTIN_BACKGROUNDS = [['sakura', 'Sakura'], ['twilight', 'Twilight'], ['plain', 'Plain']];
+function vaConfig() {
+  cfg.voiceAvatar = Object.assign({ style: 'anime', character: 'lavender', background: 'sakura', characters: [], backgrounds: [] }, cfg.voiceAvatar || {});
+  return cfg.voiceAvatar;
+}
+function vaEl(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  Object.assign(el, props);
+  el.append(...kids);
+  return el;
+}
+function vaFillSelect(sel, builtins, imported, current) {
+  sel.replaceChildren(
+    ...builtins.map(([v, l]) => vaEl('option', { value: v, textContent: l })),
+    ...imported.map((x) => vaEl('option', { value: x.id, textContent: x.label })));
+  sel.value = current;
+}
+function vaSlider(label, value, min, max, step, onInput) {
+  const out = vaEl('span', { className: 'hint', textContent: String(value) });
+  const input = vaEl('input', { type: 'range', min, max, step, value });
+  input.oninput = () => { out.textContent = input.value; onInput(Number(input.value)); changed(); };
+  return vaEl('div', { className: 'field', style: 'margin:0;width:150px' }, vaEl('label', { textContent: label }), input, out);
+}
+function renderVoiceAvatar() {
+  const va = vaConfig();
+  vaFillSelect($('vaCharacter'), VA_BUILTIN_CHARACTERS, va.characters, va.character);
+  vaFillSelect($('vaBackground'), VA_BUILTIN_BACKGROUNDS, va.backgrounds, va.background);
+  $('vaCharacter').onchange = (e) => { va.character = e.target.value; changed(); };
+  $('vaBackground').onchange = (e) => { va.background = e.target.value; changed(); };
+
+  const rowFor = (item, kind) => {
+    const name = vaEl('input', { type: 'text', value: item.label, maxLength: 40, spellcheck: false });
+    name.oninput = () => { item.label = name.value; changed(); };
+    name.onchange = () => renderVoiceAvatar();
+    const del = vaEl('button', { className: 'btn sm', type: 'button', textContent: 'Delete' });
+    del.onclick = () => {
+      if (confirm(`Delete "${item.label}" from this Mac?`)) sendAvatar(kind, 'DELETE', null, item.id);
+    };
+    const kids = [vaEl('div', { className: 'field', style: 'margin:0;min-width:180px;flex:1' }, vaEl('label', { textContent: kind === 'character' ? '3D character' : 'Background' }), name)];
+    if (kind === 'character') {
+      kids.push(
+        vaSlider('Zoom', item.zoom ?? 1, 0.6, 1.8, 0.05, (v) => { item.zoom = v; }),
+        vaSlider('Height', item.height ?? 0, -0.3, 0.3, 0.01, (v) => { item.height = v; }),
+        vaSlider('Brightness', item.brightness ?? 1, 0.4, 1.8, 0.05, (v) => { item.brightness = v; }));
+    }
+    kids.push(del);
+    return vaEl('div', { className: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:flex-end;margin:0 0 10px' }, ...kids);
+  };
+  $('vaCharacters').replaceChildren(...va.characters.map((c) => rowFor(c, 'character')));
+  $('vaBackgrounds').replaceChildren(...va.backgrounds.map((b) => rowFor(b, 'background')));
+}
+async function sendAvatar(kind, method, file, id) {
+  const headers = {};
+  if (cfgVersion) headers['X-Config-Version'] = cfgVersion;
+  if (file) {
+    headers['Content-Type'] = file.type || 'application/octet-stream';
+    headers['X-File-Name'] = encodeURIComponent(file.name);
+  }
+  const url = `/api/settings/avatar/${kind}` + (id ? `?id=${encodeURIComponent(id)}` : '');
+  $('vaStatus').textContent = method === 'DELETE' ? 'Deleting…' : 'Importing…';
+  try {
+    const res = await fetch(url, { method, headers, body: file || undefined });
+    const j = await res.json().catch(() => ({}));
+    if (j.version) cfgVersion = j.version;
+    if (!res.ok) throw new Error(j.error || t('s.k.uploadFailed'));
+    if (j.voiceAvatar) cfg.voiceAvatar = j.voiceAvatar;
+    renderVoiceAvatar();
+    toast(method === 'DELETE' ? 'Deleted' : kind === 'character' ? 'Character imported and selected' : 'Background imported and selected');
+  } catch (err) { toast(err.message, true); }
+  $('vaStatus').textContent = '';
+}
+$('vaImportCharacter').onclick = () => $('vaCharacterFile').click();
+$('vaImportBackground').onclick = () => $('vaBackgroundFile').click();
+$('vaCharacterFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) sendAvatar('character', 'POST', f); };
+$('vaBackgroundFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) sendAvatar('background', 'POST', f); };
+
 function renderOpenClaw() {
   const oc = cfg.openclaw || {};
   const tokSaved = !!oc.tokenSet && oc.token !== '';
@@ -5916,6 +6014,7 @@ function bindForm() {
   renderSlack();
   renderSlackScopes();
   renderOpenClaw();
+  renderVoiceAvatar();
   refreshOpenClawStatus(true);
   renderClaudeDirs();
   renderBridge();

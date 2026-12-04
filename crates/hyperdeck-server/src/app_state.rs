@@ -4,6 +4,7 @@ use hyperdeck_bridge::clipboard_bridge::ClipboardBridge;
 use hyperdeck_bridge::notification_bridge::NotificationBridge;
 use hyperdeck_core::config::ConfigStore;
 use hyperdeck_core::helpers::ValueRateGate;
+use hyperdeck_core::avatar_store::AvatarStore;
 use hyperdeck_core::media_stores::{ShortcutIconUploads, WallpaperStore};
 use hyperdeck_core::pairing::PairingCodes;
 use hyperdeck_core::paths::AppPaths;
@@ -183,6 +184,7 @@ pub struct AppState {
     pub phones: Arc<PhoneRegistry>,
     pub batteries: Arc<BatteryTracker>,
     pub wallpaper: Arc<WallpaperStore>,
+    pub avatars: Arc<AvatarStore>,
     pub icons: Arc<ShortcutIconUploads>,
     pub state_signal: StateSignal,
     pub state_frames: Arc<StateFrameCache>,

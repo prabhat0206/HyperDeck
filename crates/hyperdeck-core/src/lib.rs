@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod avatar_store;
 pub mod config;
 pub mod helpers;
 pub mod icon_text;

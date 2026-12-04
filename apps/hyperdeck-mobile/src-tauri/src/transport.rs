@@ -891,6 +891,7 @@ async fn fetch_pair_info_over_usb(
 pub fn is_allowed_panel_image_path(path: &str) -> bool {
     path == "/api/art"
         || path == "/api/wallpaper"
+        || path == "/api/avatar/background"
         || path == "/api/shortcuts/icon"
         || path == "/api/apps/icon"
         || path == "/api/controls/radio-logo"

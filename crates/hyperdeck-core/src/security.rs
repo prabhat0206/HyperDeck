@@ -698,6 +698,8 @@ pub fn allowed_over_lan(path: &str) -> bool {
         || path == "/api/guba"
         || path == "/api/lyrics"
         || path == "/api/wallpaper"
+        || path == "/api/avatar/character"
+        || path == "/api/avatar/background"
         || path == "/api/llamaswap"
         || path == "/api/mqtt/status"
         || path_starts_with_segment(path, "/api/mqtt/action")

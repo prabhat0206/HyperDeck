@@ -397,6 +397,7 @@ pub struct AgentConfig {
     pub slack: SlackConfig,
     pub mqtt: MqttConfig,
     pub phone_mic: PhoneMicConfig,
+    pub voice_avatar: VoiceAvatarConfig,
 }
 
 impl Default for AgentConfig {
@@ -445,6 +446,7 @@ impl Default for AgentConfig {
             slack: SlackConfig::default(),
             mqtt: MqttConfig::default(),
             phone_mic: PhoneMicConfig::default(),
+            voice_avatar: VoiceAvatarConfig::default(),
         }
     }
 }
@@ -708,6 +710,7 @@ impl AgentConfig {
             "display": display,
             "homePage": self.home_page_for(device_id),
             "wallpaperRev": wallpaper_rev.map(|r| r.to_string()),
+            "voiceAvatar": self.voice_avatar,
             "pages": public_pages,
             "cameras": public_cameras,
             "shortcuts": public_shortcuts,
@@ -1440,6 +1443,94 @@ impl Default for OpenClawVoiceConfig {
             interrupt_on_speech: true,
             silence_timeout_ms: default_openclaw_silence_ms(),
             use_phone_mic_for_mac: false,
+        }
+    }
+}
+
+/// Voice widget avatar, chosen in Mac Settings > Voice avatar (the widget itself has no picker).
+/// Built-in characters/backgrounds ship with the panel; imported ones are files in
+/// `<config_dir>/avatars/` (see `avatar_store`) described by the entries here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VoiceAvatarConfig {
+    /// "anime" (painted or 3D character) or "classic" (the original robot).
+    pub style: String,
+    pub character: String,
+    pub background: String,
+    pub characters: Vec<AvatarCharacter>,
+    pub backgrounds: Vec<AvatarBackground>,
+}
+
+/// An imported 3D (VRM) character with per-model framing/lighting tweaks.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AvatarCharacter {
+    pub id: String,
+    pub label: String,
+    /// Camera zoom: 1 frames head and shoulders; larger is closer.
+    pub zoom: f64,
+    /// Vertical camera offset in metres (positive looks higher).
+    pub height: f64,
+    /// Light intensity multiplier.
+    pub brightness: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AvatarBackground {
+    pub id: String,
+    pub label: String,
+}
+
+pub const AVATAR_BUILTIN_CHARACTERS: [&str; 2] = ["lavender", "sample3d"];
+pub const AVATAR_BUILTIN_BACKGROUNDS: [&str; 3] = ["sakura", "twilight", "plain"];
+
+impl Default for VoiceAvatarConfig {
+    fn default() -> Self {
+        Self {
+            style: "anime".to_string(),
+            character: "lavender".to_string(),
+            background: "sakura".to_string(),
+            characters: Vec::new(),
+            backgrounds: Vec::new(),
+        }
+    }
+}
+
+impl Default for AvatarCharacter {
+    fn default() -> Self {
+        Self { id: String::new(), label: String::new(), zoom: 1.0, height: 0.0, brightness: 1.0 }
+    }
+}
+
+fn clean_avatar_label(label: &str, fallback: &str) -> String {
+    let s: String = label.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+    if s.is_empty() { fallback.to_string() } else { s }
+}
+
+impl VoiceAvatarConfig {
+    pub fn normalize(&mut self) {
+        if self.style != "classic" {
+            self.style = "anime".to_string();
+        }
+        let mut seen = HashSet::new();
+        self.characters.retain(|c| crate::avatar_store::valid_id(&c.id) && c.id.starts_with('v') && seen.insert(c.id.clone()));
+        for c in &mut self.characters {
+            c.label = clean_avatar_label(&c.label, "Imported avatar");
+            c.zoom = if c.zoom.is_finite() { c.zoom.clamp(0.6, 1.8) } else { 1.0 };
+            c.height = if c.height.is_finite() { c.height.clamp(-0.3, 0.3) } else { 0.0 };
+            c.brightness = if c.brightness.is_finite() { c.brightness.clamp(0.4, 1.8) } else { 1.0 };
+        }
+        let mut seen = HashSet::new();
+        self.backgrounds.retain(|b| crate::avatar_store::valid_id(&b.id) && b.id.starts_with('b') && seen.insert(b.id.clone()));
+        for b in &mut self.backgrounds {
+            b.label = clean_avatar_label(&b.label, "Imported background");
+        }
+        if !AVATAR_BUILTIN_CHARACTERS.contains(&self.character.as_str()) && !self.characters.iter().any(|c| c.id == self.character) {
+            self.character = "lavender".to_string();
+        }
+        if !AVATAR_BUILTIN_BACKGROUNDS.contains(&self.background.as_str()) && !self.backgrounds.iter().any(|b| b.id == self.background) {
+            self.background = "sakura".to_string();
         }
     }
 }
@@ -2725,6 +2816,7 @@ pub fn normalize_config(mut c: AgentConfig, stale_ids: Option<&HashSet<String>>)
     };
     c.display.idle_return_sec = c.display.idle_return_sec.clamp(0, 3600);
     c.display.idle_dim_min = c.display.idle_dim_min.clamp(0, 1440);
+    c.voice_avatar.normalize();
     c.display.wallpaper.dim = c.display.wallpaper.dim.clamp(0, 90);
     c.display.wallpaper.blur = c.display.wallpaper.blur.clamp(0, 20);
     c.display.unreachable_night_delay_min = c.display.unreachable_night_delay_min.clamp(1, 30);
@@ -4065,6 +4157,32 @@ pub fn apply_note_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_avatar_normalize_keeps_valid_entries_and_selection() {
+        let mut va = VoiceAvatarConfig {
+            style: "fancy".into(),
+            character: "v0123456789ab".into(),
+            background: "b-missing".into(),
+            characters: vec![
+                AvatarCharacter { id: "v0123456789ab".into(), label: "  ".into(), zoom: 9.0, height: f64::NAN, brightness: 0.1 },
+                AvatarCharacter { id: "v0123456789ab".into(), label: "dupe".into(), ..Default::default() },
+                AvatarCharacter { id: "../../etc".into(), label: "bad".into(), ..Default::default() },
+            ],
+            backgrounds: vec![AvatarBackground { id: "v0123456789ab".into(), label: "wrong prefix".into() }],
+        };
+        va.normalize();
+        assert_eq!(va.style, "anime");
+        assert_eq!(va.characters.len(), 1);
+        let c = &va.characters[0];
+        assert_eq!((c.label.as_str(), c.zoom, c.height, c.brightness), ("Imported avatar", 1.8, 0.0, 0.4));
+        assert_eq!(va.character, "v0123456789ab", "imported selection survives");
+        assert!(va.backgrounds.is_empty());
+        assert_eq!(va.background, "sakura", "unknown background falls back");
+        let mut gone = VoiceAvatarConfig { character: "v999999999999".into(), ..Default::default() };
+        gone.normalize();
+        assert_eq!(gone.character, "lavender");
+    }
 
     #[test]
     fn loads_default_macos_config() {
