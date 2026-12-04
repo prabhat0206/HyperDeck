@@ -6,6 +6,8 @@ Product and engineering roadmap for **HyperDeck** (`prabhat0206/HyperDeck`), seq
 
 ## Phase 1 — New Tauri Companion Project (Based on Existing `PhoneBox` APK)
 
+> **Status: shipped for Android** (`431753c`). The Tauri v2 app `com.prabhat.hyperdeck.panel` with pinned-TLS pairing, the Kotlin native plugin and dual-package ADB discovery is in daily use. See `ACHEIVE.md` #8.
+
 Replace the unmodified `PhoneBox-0.10.4.apk` (`net.oxog.phonebox.deskpanel`) by building a brand-new **Tauri v2** companion project (`HyperDeck Mobile`) that wraps the existing `www/` panel assets (`crates/hyperdeck-server/assets/www/`) and ships **Android first** while establishing the shared Rust + WebView foundation for iOS.
 
 - **New Tauri v2 Project & Shared `www/` Shell**:
@@ -27,6 +29,13 @@ Replace the unmodified `PhoneBox-0.10.4.apk` (`net.oxog.phonebox.deskpanel`) by 
 
 ## Phase 2 — OpenClaw Integration (Sessions, Approvals & Realtime Voice)
 
+> **Status: shipped** (`cb28157`, with relay and Android fixes in `2517d4a` and `9c9a7ec`). Gateway sessions, transcripts, approvals, cron and full-duplex Realtime Voice Talk are live. See `ACHEIVE.md` #9.
+>
+> **Still open:**
+> - A typed prompt sent while the realtime relay already has an agent run open is accepted as steering but never answered aloud. The gateway's reply needs logging, and a spoken fallback when the steer only queues.
+> - Pushing a TTS reply into a live Gemini realtime session can end it with "Realtime provider error". Route spoken replies through the relay, or pause it while TTS plays.
+> - Lip-sync on 3D characters is unverified end to end, because of the two issues above.
+
 Integrate **OpenClaw** deeply across the macOS agent (`hyperdeck-integrations`), Desktop Settings, and the new Tauri companion app—from live session/approval control to real-time voice conversation.
 
 - **OpenClaw Session Tracking & Settings** (`crates/hyperdeck-integrations/src/sessions.rs`, `crates/hyperdeck-core/src/config.rs`, `crates/hyperdeck-server/assets/settings.html`):
@@ -40,6 +49,34 @@ Integrate **OpenClaw** deeply across the macOS agent (`hyperdeck-integrations`),
   - **Turn-based voice**: pair this Mac's OpenClaw device identity (`operator.read`, `operator.approvals`, agent invocation), add an OpenClaw target mode on `dictate` / `POST /api/dictate` (`crates/hyperdeck-macos/src/dictation.rs`, `routes_macos.rs`), and stream macOS TTS replies over `GET /api/controls/listen` (`routes_extras.rs`).
   - **Phone microphone bridge (`PhoneMic`)**: replace the Windows-only `PhoneMic` stub (`crates/hyperdeck-extras/src/console.rs`) with live audio streaming from the Tauri companion app (or `scrcpy-server`) into a macOS virtual audio input device (such as BlackHole).
   - **Full-duplex live voice**: add a bidirectional `PCM`/`Opus` WebSocket channel with Voice Activity Detection (VAD) and barge-in interruption, paired with a dedicated Live Voice widget in `www/`.
+
+---
+
+## Phase 2.5 — Voice Avatar Companion
+
+The OpenClaw Voice widget's character, with its character and background as independent, swappable layers.
+
+> **Status: shipped** (`cf634aa`, `df973dd`, `33e338c`):
+> - the painted "Lavender" character and three backgrounds
+> - rigged 3D VRM characters with blinking, lip-sync, sleep and wake, hair physics, and thinking and working poses with effects
+> - Mac Settings › Voice avatar for importing `.vrm` models and background pictures, with per-model zoom, height and brightness
+> - Android WebView crash hardening for WebGL
+>
+> See `ACHEIVE.md` #10–#11.
+
+- **Personal characters:**
+  - Build your own character in VRoid Studio following `art/voice-avatar/VROID_GUIDE.md`, with 2048 px textures, VRM 1.0 and an author licence set, then import it in Mac Settings.
+  - Allow **painted character packs** (portrait plus eye and mouth variants, built by `scripts/build-voice-avatar.py`) to be imported in Mac Settings too, not only bundled.
+- **Richer motion:**
+  - Play **VRM animation clips (`.vrma`)** for idle variety, greetings, nods and gestures, on top of today's procedural poses.
+  - **Emotion from the reply:** map the assistant's text (or a gateway hint) to the `happy`, `sad`, `surprised` and `angry` expressions while speaking.
+  - Phoneme-accurate lip-sync from TTS timing data where the provider exposes it.
+  - Optional **Live2D Cubism** character type for 2D rigs (needs a Cubism model and the SDK licence).
+- **Per-device avatars:** a different character or background per phone or tablet, alongside today's per-device pages.
+- **Quality and performance:**
+  - Desktop browser and Mac panel checks of the 3D path.
+  - Frame-time and GPU-memory profiling on low-end Android GPUs, with an adaptive quality tier (resolution, texture cap, frame rate).
+  - Remove or gate the developer `canvas.__ocDebug()` hook before public release.
 
 ---
 

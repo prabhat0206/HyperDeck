@@ -47,7 +47,7 @@ Log of features, platform integrations, and fixes implemented in **HyperDeck** (
   - Redesigned the `Pages` editor with a single-row horizontal drag-to-reorder page switcher strip above symmetric, edge-aligned Liquid Glass Studio (`#peHead` + `#stage`) and `Inspector` (`#peRest`) cards, a single **`Add a widget`** button on `.stage-bar`, and an Apple-style **Widget Gallery popup sheet** (`#widgetGallery`) with category sidebar, live search, proportional miniature widget preview blocks, and click-empty-cell targeting.
   - Added Shortcuts search filter (`#deckSearch`) and `⌘K` / `/` settings search shortcut.
 
-### 6. macOS Menu Bar Run Loop & Memory/Allocation Optimization
+### 6. macOS Menu Bar Run Loop & Memory/Allocation Optimization (`7a8f7ab`)
 - **Native `-[NSApplication run]` menu bar loop** (`crates/hyperdeck-macos/src/menubar_shim.m`, `menubar.rs`, `crates/hyperdeck-server/src/main.rs`):
   - Replaced the manual `0.5s` `nextEventMatchingMask:` polling loop in `pb_menubar_run` with standard `-[NSApplication run]` driven by a coalesced 1s `NSTimer` (`tolerance: 0.25`) on `NSRunLoopCommonModes`, added thread-safe `pb_menubar_stop()` (`dispatch_async` + `NSEventTypeApplicationDefined` wake-up) wired to `shutdown_notify` for instant shutdown, and fixed Objective-C MRC retain/release lifecycles.
 - **Zero-clone `ConfigStore::get_arc()` & polling allocation reduction** (`crates/hyperdeck-core/src/config.rs`, `crates/hyperdeck-macos/src/system.rs`, `dock.rs`, `apps.rs`, `privacy.rs`, `crates/hyperdeck-extras/src/rule_engine.rs`, `crates/hyperdeck-integrations/src/sessions.rs`):
@@ -55,8 +55,52 @@ Log of features, platform integrations, and fixes implemented in **HyperDeck** (
 - **Native macOS `libmalloc` magazine purging** (`crates/hyperdeck-macos/src/menubar_shim.m`, `lib.rs`, `crates/hyperdeck-server/src/main.rs`):
   - Exposed `purge_unused_memory()` (`malloc_zone_pressure_relief(NULL, 0)`) and scheduled periodic 60s dirty-page relief to keep `Malloc Small` fragmentation minimal.
 
+### 7. DeskBox → HyperDeck Rename (`3f39cff`)
+- Renamed the workspace crates (`deskbox-*` → `hyperdeck-*`), binary, macOS bundle, `SMAppService` and notifier identifiers (`com.prabhat.hyperdeck*`, `HyperDeckNotifier`), CI workflows, scripts and docs.
+- `AppPaths` now stores data under `~/Library/Application Support/HyperDeck/` and migrates non-destructively from `DeskBox` or `PhoneBox`.
+- Kept the `x-phonebox-*` and `x-deskbox-*` wire headers working alongside `x-hyperdeck-*`, so older phone builds still connect.
+
+### 8. Tauri v2 Android Companion App & Brand Assets (`431753c`)
+- New `apps/hyperdeck-mobile` Tauri v2 app (`com.prabhat.hyperdeck.panel`): a Rust core with pinned TLS, SSE, WebSocket, pairing and Wake-on-LAN, plus a Kotlin native plugin and services. It wraps the shared `www/` panel.
+- Both the new and the legacy package are discovered over ADB, with self-hosted APK pairing and install routes on the Mac.
+- HyperDeck SVG, PNG and ICO brand assets across desktop, web UI and mobile icons; Android APK build and release jobs in GitHub Actions.
+- Warp session titles and working directories are parsed from `agent_conversations.summary`.
+
+### 9. OpenClaw Gateway Integration & Realtime Voice Talk (`cb28157`, `2517d4a`, `9c9a7ec`)
+- **Gateway client:** a WebSocket v4 client with Ed25519 device auth and auto-discovery from `~/.openclaw/openclaw.json`. It covers OpenClaw sessions, transcripts, cron and exec/plugin approvals, with a **Settings › OpenClaw** card.
+- **Realtime Voice Talk:**
+  - Full-duplex relay through `talk.session.*`, with turn-based STT → chat → TTS and transcription-only fallbacks.
+  - CoreAudio playback on the Mac, and the PhoneMic bridge.
+  - The OpenClaw Voice widget, with Android native voice and mic relays.
+- **Typed prompts during realtime voice:** `talk.session.steer` only steers an agent run that's already going. A typed prompt now gets a spoken reply when steering reports `no_active_run`, when it's rejected before `session.ready`, or when there's no live relay. The gateway's no-op `openclaw_agent_control` progress echo no longer leaves the widget on "Working", and the reply wait is extended to the consult timeout.
+- **Android session state and playback levels:**
+  - An idle status after the session is confirmed now surfaces as `session.closed`, so a restarted Mac no longer leaves the phone stuck on "Listening".
+  - Playback RMS from `AudioTrack` streams as throttled `voice.level` events, so lip-sync follows the audio actually playing.
+
+### 10. Painted Anime Avatar with Separate Character & Background Layers (`cf634aa`)
+- **Card and character:** the OpenClaw Voice widget fills the whole card with a painted character ("Lavender"). Feathered eye and mouth patches cut from pixel-aligned variants of the painting crossfade for blinking, sleep, smiles, and lip-sync driven by audio level and reply vowels.
+- **States:** she sleeps when idle, wakes on Start and drifts back to sleep on Stop.
+- **Layout:** controls float on glass, and the framing adapts to any widget size (wide, tall, short and tiny cards).
+- **Layers:** the character and the background (Sakura, Twilight, Plain) are independent layers. `scripts/build-voice-avatar.py` rebuilds the assets from `art/voice-avatar/` (anime matting with `rembg isnet-anime`, character painted out of the sakura backdrop).
+- **Performance:** `voice.level` events take a fast path instead of full widget re-renders.
+
+### 11. Mac Settings Avatar Imports & Rigged 3D VRM Characters (`df973dd`, `33e338c`)
+- **Mac Settings › Voice avatar:**
+  - Pick the avatar style, character and background.
+  - Import `.vrm` models and background pictures. Files are validated (glTF + VRM humanoid; JPEG/PNG/WEBP by magic bytes) and stored by content-derived id under `<config>/avatars`.
+  - Rename, delete, and tune each model's zoom, height and brightness.
+  - Choices live in the `voiceAvatar` config section and reach the phone live with the panel config. The phone downloads imported models once through read-only `/api/avatar/*` routes and caches them.
+  - The widget's own avatar pickers and widget options are removed.
+- **3D VRM characters (three.js + three-vrm, vendored and loaded on demand):**
+  - Blinking, smiles, `aa`/`oh` lip-sync, sleep and wake, head motion and spring-bone hair physics.
+  - **Thinking** raises a hand to the chin under a pulsing thought bubble; **working** types at a holographic panel. Arms are aimed by direction, so the poses hold on any VRM.
+- **Android WebView stability:**
+  - Detaching or freeing a live WebGL canvas crashed the compositor's `RenderThread`, which showed up as white flashes and garbage, then a segfault. Settings now cover the character instead of removing it, canvases are hidden, parked and freed over two frames, textures over 1024 px are downscaled on phones (one VRoid export fell from about 259 MB to about 70 MB of GPU memory), and a lost context rebuilds the 3D character or falls back to the painted one.
+- **Bundled characters and guide:** the built-in painted character is "Lavender"; pixiv's freely licensed VRM sample ships as a placeholder 3D character; `art/voice-avatar/VROID_GUIDE.md` explains how to make your own in VRoid Studio.
+
 ---
 
 ## Documentation
-- `ROADMAP.md`: Planned phases for Realtime Voice Talk with OpenClaw, OpenClaw sessions & phone approvals, deferred companion APK icon/widget updates, and Windows/Linux OS theme parity.
+- `ROADMAP.md`: Phase status (companion app and OpenClaw shipped), the voice avatar companion track, iOS, and branding/distribution.
+- `art/voice-avatar/VROID_GUIDE.md`: Making a custom 3D VRM character in VRoid Studio and importing it in Mac Settings.
 - `ACHEIVE.md`: Living log of HyperDeck features implemented to date.
