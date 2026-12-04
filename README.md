@@ -43,6 +43,43 @@ It implements full HTTP, HTTPS/TLS, SSE, WebSocket, and ADB wire compatibility w
 | `hyperdeck-extras` | `RuleEngine`, `ChargeGuard`, `ControlDeck`, OBS WS5, MQTT 3.1.1, Home Assistant, Docker, Calendar, Feeds, Photos, Cameras, Steam, Slack, Batteries, Stocks |
 | `hyperdeck-server` | `tokio` + `axum` + `rustls` daemon, embedded `settings.html` and `www/` panel assets, SSE/WebSocket handlers, CLI entry point |
 
+## Install
+
+HyperDeck runs on **Apple Silicon Macs with macOS 13 (Ventura) or newer**, plus an Android phone or tablet as the panel.
+
+**Homebrew** (recommended; updates with `brew upgrade`):
+
+```sh
+brew install --cask prabhat0206/tap/hyperdeck
+```
+
+**One-line installer.** It downloads the latest release, checks it against the release's `SHA256SUMS.txt`, installs `/Applications/HyperDeck.app` and starts it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/prabhat0206/HyperDeck/main/scripts/install.sh | bash
+```
+
+Add `HYPERDECK_VERSION=x.y.z` before `bash` for a specific release, or `HYPERDECK_CHANNEL=nightly` for the latest build of `main`. To remove it: `curl -fsSL …/install.sh | bash -s -- --uninstall` (your settings are kept).
+
+**DMG.** Download `HyperDeck-<version>-macos-arm64.dmg` from [Releases](https://github.com/prabhat0206/HyperDeck/releases) and drag HyperDeck into Applications. The first time you open it, macOS says it can't verify the app. Open **System Settings → Privacy & Security**, scroll down to the HyperDeck message and choose **Open Anyway** (once per version).
+
+Opening HyperDeck sets up its background agent (a LaunchAgent at `~/Library/LaunchAgents/com.prabhat.hyperdeck.agent.plist`), starts it at login, and opens Settings in your browser so you can pair the phone.
+
+**Phone app.** Install `HyperDeck-<version>.apk` from [Releases](https://github.com/prabhat0206/HyperDeck/releases), or track the releases with [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates. You can also scan the pairing QR code in Settings.
+
+### Why isn't HyperDeck notarized?
+
+Notarization needs a paid Apple Developer account, and HyperDeck is a free, unsponsored open-source project. Instead:
+- Each release publishes SHA-256 checksums, and the installer verifies them.
+- The app is signed with a stable HyperDeck certificate, so the macOS permissions you grant (Accessibility, Microphone, Automation) carry over between updates.
+- The Homebrew cask and the one-line installer download outside the browser, so macOS doesn't block the app on first launch.
+
+### Troubleshooting
+
+- **HyperDeck doesn't start at login:** check that **HyperDeck** is allowed in **System Settings → General → Login Items**, then open HyperDeck from Applications again.
+- **Restart the agent:** `launchctl kickstart -k gui/$(id -u)/com.prabhat.hyperdeck.agent`
+- **Stop it and remove it from login:** `/Applications/HyperDeck.app/Contents/MacOS/hyperdeck --unregister-agent`
+
 ## Build & Run
 
 Prerequisites: macOS (Apple Silicon or Intel), Rust toolchain (`rustc` / `cargo`), and `adb` (`brew install android-platform-tools`).
@@ -60,10 +97,15 @@ cargo build --release
 
 ### Installing as macOS App & Background Agent
 
-The helper scripts in `scripts/` migrate any existing `~/Library/Application Support/DeskBox/` or `~/Library/Application Support/PhoneBox/` config/certificates/data into `~/Library/Application Support/HyperDeck/` non-destructively, package `/Applications/HyperDeck.app` with an icon and `SMAppService` background agent (`com.prabhat.hyperdeck.agent`), and keep any original `.NET` `PhoneBoxAgent` and plist backup intact:
+The helper scripts in `scripts/` do three things:
+- Migrate any existing `~/Library/Application Support/DeskBox/` or `~/Library/Application Support/PhoneBox/` config, certificates and data into `~/Library/Application Support/HyperDeck/`, without changing the originals.
+- Package `/Applications/HyperDeck.app` (`scripts/package-macos.sh`) and start its background agent: a LaunchAgent, `com.prabhat.hyperdeck.agent`.
+- Keep any original `.NET` `PhoneBoxAgent` and its plist backup intact.
+
+If the "HyperDeck Code Signing" certificate is in your keychain, the app is signed with it. Otherwise it is signed ad hoc.
 
 ```sh
-# Build, bundle, sign, and register HyperDeck.app + SMAppService background agent
+# Build, bundle, sign and install HyperDeck.app with its background agent
 ./scripts/install-macos.sh
 
 # Or install an already-built release binary

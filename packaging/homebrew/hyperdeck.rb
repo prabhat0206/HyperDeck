@@ -1,0 +1,41 @@
+# Source of the cask published in prabhat0206/homebrew-tap. The release workflow copies it there with
+# the release's version and zip checksum, and installs it on a CI runner as a smoke test.
+cask "hyperdeck" do
+  version "0.10.4"
+  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+
+  url "https://github.com/prabhat0206/HyperDeck/releases/download/v#{version}/HyperDeck-#{version}-macos-arm64.zip"
+  name "HyperDeck"
+  desc "Live desk panel and AI companion on a spare phone or tablet"
+  homepage "https://github.com/prabhat0206/HyperDeck"
+
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  depends_on arch: :arm64
+  depends_on macos: :ventura
+
+  app "HyperDeck.app"
+
+  # HyperDeck is open source and not notarized (no paid Apple Developer account); its releases are
+  # signed with a stable self-signed certificate and published with SHA-256 checksums.
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/HyperDeck.app"], must_succeed: false
+    run "{{appdir}}/HyperDeck.app/Contents/MacOS/hyperdeck",
+        args:           ["--setup-agent"],
+        writable_paths: ["Library/LaunchAgents"],
+        writable_base:  :home
+  end
+
+  uninstall launchctl: "com.prabhat.hyperdeck.agent",
+            quit:      "com.prabhat.hyperdeck",
+            delete:    "~/Library/LaunchAgents/com.prabhat.hyperdeck.agent.plist"
+
+  zap trash: [
+    "~/Library/Application Support/HyperDeck",
+    "~/Library/Caches/com.prabhat.hyperdeck",
+    "~/Library/Logs/HyperDeck",
+  ]
+end
