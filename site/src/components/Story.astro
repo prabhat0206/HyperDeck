@@ -137,7 +137,12 @@ const { chapters } = Astro.props;
 
   function layout() {
     DPR = Math.min(2, devicePixelRatio || 1);
-    W = canvas.clientWidth; H = canvas.clientHeight;
+    const box = canvas.getBoundingClientRect();
+    // not laid out yet (Safari can run this before the stylesheet applies, when the canvas is still 300 × 150):
+    // the ResizeObserver below calls again once it has its real size
+    if (box.width < 320 || box.height < 320) return;
+    if (Math.round(box.width) === W && Math.round(box.height) === H) return;
+    W = Math.round(box.width); H = Math.round(box.height);
     canvas.width = W * DPR; canvas.height = H * DPR;
     COUNT = W < 700 ? 1600 : 3600;
     const size = Math.round(Math.min(W < 900 ? W * 0.9 : W * 0.38, H * 0.72, 640));
@@ -148,7 +153,7 @@ const { chapters } = Astro.props;
     if (parts.length !== COUNT) {
       parts = Array.from({ length: COUNT }, () => ({ x: Math.random() * W, y: Math.random() * H, vx: 0, vy: 0, tx: 0, ty: 0, c: Math.random(), s: 0.6 + Math.random() * 1.3, tw: Math.random() * 6.28 }));
     }
-    const k = cur < 0 ? 0 : cur; cur = -1; setChapter(k);
+    cur = -1; onScroll(); // the chapter for where the page is now (a reload can land mid-story)
   }
 
   function setChapter(i: number) {
@@ -156,6 +161,7 @@ const { chapters } = Astro.props;
     cur = i;
     const shape = chapters[i].dataset.shape || 'phone';
     const pts = shapes[shape];
+    if (!pts) { cur = -1; return; }
     colors = PAL[shape] || PAL.phone;
     // shuffle which particle goes where, so the morph swirls instead of sliding
     const order = pts.map((_, j) => j).sort(() => Math.random() - 0.5);
@@ -178,7 +184,7 @@ const { chapters } = Astro.props;
   let visible = true, last = performance.now();
   function frame(now: number) {
     const dt = Math.min(2, (now - last) / 16.67); last = now;
-    if (visible) {
+    if (visible && W) {
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
       ctx.clearRect(0, 0, W, H);
       // critically damped-ish spring toward each particle's target, plus a push away from the pointer
@@ -200,12 +206,15 @@ const { chapters } = Astro.props;
   }
 
   new IntersectionObserver((e) => { visible = e[0].isIntersecting; }).observe(story);
-  addEventListener('resize', () => layout());
+  // size the field from the canvas's real box, now and whenever it changes
+  let relayout = 0;
+  new ResizeObserver(() => { cancelAnimationFrame(relayout); relayout = requestAnimationFrame(layout); }).observe(canvas);
   addEventListener('scroll', onScroll, { passive: true });
   canvas.parentElement!.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; });
   canvas.parentElement!.addEventListener('pointerleave', () => { mouse.x = mouse.y = -1e4; });
   layout(); onScroll();
   requestAnimationFrame(frame);
+  // until the field has a size there is nothing to draw; the frame loop skips it
 </script>
 
 <style>
