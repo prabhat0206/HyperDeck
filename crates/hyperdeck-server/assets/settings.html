@@ -1063,6 +1063,252 @@ html.mac-ui.mac-glass.mac-light .wg-sheet {
 html.mac-ui .wg-block { box-shadow: 0 10px 26px rgba(0, 0, 0, .30), inset 0 1px 0 rgba(255, 255, 255, .18); }
 html.mac-ui.mac-light .wg-block { box-shadow: 0 10px 24px rgba(15, 23, 42, .16), inset 0 1px 0 rgba(255, 255, 255, .20); }
 html.mac-ui .idx-title-btn { padding: 6px 10px; }
+
+/* ================================================================ macOS redesign (html.mac-x, set by applyMacTheme on macOS)
+   System Settings / Keynote structure: a full-height source-list sidebar on the sidebar material, a quiet
+   unified toolbar over the content, flat grouped cards on the window's glass, a single editor canvas with a
+   right-hand inspector, and macOS controls. `.mac-x.mac-x.mac-x` lifts these rules over the older mac-ui ones.
+   Windows and Linux never get .mac-x, so their layout is unchanged. */
+html.mac-x {
+  --sb-w: 252px;
+  --tb-h: 52px;
+  --tl-gap: 14px;              /* left inset of the sidebar toggle in a browser (no traffic lights) */
+  --sys-blue: #0a84ff; --sys-green: #30d158; --sys-red: #ff453a; --sys-orange: #ff9f0a; --sys-yellow: #ffd60a;
+  --sys-purple: #bf5af2; --sys-pink: #ff375f; --sys-indigo: #5e5ce6; --sys-teal: #40c8e0; --sys-gray: #8e8e93;
+  --sys-cyan: #64d2ff; --sys-brown: #ac8e68;
+  --x-fill: rgba(127, 127, 127, 0.14);       /* control/track fill */
+  --x-fill-2: rgba(127, 127, 127, 0.08);     /* hover */
+  --x-hair: color-mix(in srgb, var(--text) 12%, transparent);
+}
+html.mac-x.in-app { --tl-gap: 86px; }      /* after the traffic lights */
+html.mac-x.mac-light {
+  --x-card: rgba(255, 255, 255, 0.66);
+  --x-sidebar: rgba(236, 236, 240, 0.66);
+  --x-control: #ffffff;
+  --x-control-ring: rgba(0, 0, 0, 0.14);
+  --x-seg-on: #ffffff;
+  --x-canvas: rgba(0, 0, 0, 0.05);
+}
+html.mac-x.mac-dark {
+  --x-card: rgba(255, 255, 255, 0.05);
+  --x-sidebar: rgba(30, 30, 34, 0.55);
+  --x-control: rgba(255, 255, 255, 0.11);
+  --x-control-ring: rgba(255, 255, 255, 0.08);
+  --x-seg-on: rgba(255, 255, 255, 0.22);
+  --x-canvas: rgba(0, 0, 0, 0.22);
+}
+html.mac-x.mac-x.mac-x body { font-size: 13px; letter-spacing: -0.003em; }
+html.mac-x input[type=checkbox], html.mac-x input[type=radio], html.mac-x input[type=range] { accent-color: var(--accent); }
+
+/* ---- toolbar: the content's title bar (window title = current pane), status + the one primary action */
+html.mac-x.mac-x.mac-x header#hdr {
+  position: sticky; top: 0; z-index: 20;
+  height: var(--tb-h); min-height: var(--tb-h); box-sizing: border-box;
+  margin-left: var(--sb-w); padding: 0 16px 0 22px; gap: 10px;
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+  backdrop-filter: blur(30px) saturate(180%); -webkit-backdrop-filter: blur(30px) saturate(180%);
+  border-bottom: 1px solid var(--x-hair); box-shadow: none;
+  transition: margin-left .32s cubic-bezier(.2, .8, .2, 1), padding-left .32s cubic-bezier(.2, .8, .2, 1);
+}
+html.mac-x.mac-x.mac-x.mac-app header#hdr { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+html.mac-x.mac-x.mac-x header#hdr > img,
+html.mac-x.mac-x.mac-x header#hdr .ver,
+html.mac-x.mac-x.mac-x header#hdr #osPill,
+html.mac-x.mac-x.mac-x header#hdr #macThemeCtrl,
+html.mac-x.mac-x.mac-x header#hdr .dirty,
+html.mac-x.mac-x.mac-x header#hdr #save,
+html.mac-x.mac-x.mac-x header#hdr #revert { display: none !important; }
+html.mac-x.mac-x.mac-x header#hdr h1 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+html.mac-x.mac-x.mac-x header#hdr #phone {
+  height: 24px; padding: 0 10px; font-size: 12px; font-weight: 500; border-radius: 999px;
+  background: var(--x-fill); border: 0; color: var(--muted);
+}
+html.mac-x.mac-x.mac-x header#hdr #phone.on { color: var(--text); }
+html.mac-x.mac-x.mac-x header#hdr #phone i { width: 7px; height: 7px; }
+#saveState { font-size: 12px; color: var(--muted); white-space: nowrap; display: none; align-items: center; gap: 6px; transition: opacity .3s ease; }
+html.mac-x #saveState { display: inline-flex; }
+#saveState.idle { opacity: 0; }
+#saveState.error { color: var(--danger); }
+#saveState button { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
+#saveState .spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: xSpin .8s linear infinite; }
+@keyframes xSpin { to { transform: rotate(360deg); } }
+
+/* sidebar toggle lives in the sidebar's title-bar strip, after the traffic lights (System Settings) */
+html.mac-x.mac-x.mac-x #navToggleBtn {
+  position: fixed; top: 12px; left: var(--tl-gap); z-index: 40;
+  width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--muted);
+}
+html.mac-x.mac-x.mac-x #navToggleBtn:hover { background: var(--x-fill); color: var(--text); }
+
+/* ---- sidebar: full height, flush, sidebar material */
+html.mac-x.mac-x.mac-x .layout { display: block; max-width: none; margin-left: var(--sb-w); padding: 22px 28px 48px; transition: margin-left .32s cubic-bezier(.2, .8, .2, 1); }
+html.mac-x.mac-x.mac-x #nav {
+  position: fixed; left: 0; top: 0; bottom: 0; width: var(--sb-w); height: 100vh; max-height: none; z-index: 30;
+  align-self: stretch; /* the older sticky column's align-self: start would shrink a fixed box to its content */
+  box-sizing: border-box; padding: var(--tb-h) 10px 0; margin: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--x-sidebar); border: 0; border-right: 1px solid var(--x-hair); border-radius: 0; box-shadow: none;
+  backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%);
+  transition: transform .32s cubic-bezier(.2, .8, .2, 1), visibility .32s;
+}
+html.mac-x.mac-x.mac-x body.nav-collapsed #nav { display: flex; transform: translateX(-100%); visibility: hidden; }
+html.mac-x.mac-x.mac-x body.nav-collapsed header#hdr { margin-left: 0; padding-left: calc(var(--tl-gap) + 44px); }
+html.mac-x.mac-x.mac-x body.nav-collapsed .layout { margin-left: 0; }
+html.mac-x.mac-x.mac-x #idxList { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 2px 0 12px; scrollbar-width: thin; }
+html.mac-x.mac-x.mac-x .idx-filter { margin: 0 0 8px; }
+html.mac-x.mac-x.mac-x .idx-filter input {
+  height: 28px; border-radius: 7px; border: 0; background: var(--x-fill); font-size: 13px; box-shadow: none;
+}
+html.mac-x.mac-x.mac-x .idx-filter input:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+/* every section visible, Title-case headers, no counts/chevrons */
+html.mac-x.mac-x.mac-x .idx-group .idx-items,
+html.mac-x.mac-x.mac-x .idx-rest .idx-items { display: block !important; }
+html.mac-x.mac-x.mac-x .idx-group, html.mac-x.mac-x.mac-x .idx-rest { margin: 0 0 10px; padding: 0; border: 0; }
+html.mac-x.mac-x.mac-x .idx-title-btn {
+  pointer-events: none; padding: 8px 8px 3px; font-size: 11px; font-weight: 600; letter-spacing: 0;
+  text-transform: none; color: var(--muted); background: transparent;
+}
+html.mac-x.mac-x.mac-x .idx-title-meta { display: none; }
+html.mac-x.mac-x.mac-x #nav a {
+  display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 3px 8px; margin: 1px 0;
+  border-radius: 6px; font-size: 13px; font-weight: 400; color: var(--text); background: transparent; border: 0;
+}
+html.mac-x.mac-x.mac-x #nav a::before { display: none !important; }
+html.mac-x.mac-x.mac-x #nav a:hover { background: var(--x-fill-2); }
+html.mac-x.mac-x.mac-x #nav a.on { background: var(--accent); color: var(--accent-ink); }
+html.mac-x.mac-x.mac-x #nav a.on .st { color: color-mix(in srgb, var(--accent-ink) 80%, transparent); }
+html.mac-x.mac-x.mac-x #nav a .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.mac-x.mac-x.mac-x #nav a .st { font-size: 11px; color: var(--muted); }
+html.mac-x.mac-x.mac-x #nav a.idx-off { opacity: .55; }
+.x-tile {
+  flex: none; width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center;
+  background: var(--tile, var(--sys-gray)); color: #fff;
+  box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .18), 0 .5px 1px rgba(0, 0, 0, .18);
+}
+.x-tile .ico { width: 13px; height: 13px; stroke-width: 2.3; }
+/* live status ("Now") at the foot of the sidebar instead of a chip row over the page */
+html.mac-x.mac-x.mac-x #overviewBar.x-now {
+  flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 2px;
+  margin: 0 -10px; padding: 8px 10px 12px; border-top: 1px solid var(--x-hair); background: transparent;
+}
+html.mac-x.mac-x.mac-x #overviewBar.x-now .ov-chip,
+html.mac-x.mac-x.mac-x #overviewBar.x-now #ovRulesToggle {
+  display: flex; align-items: center; gap: 7px; width: 100%; box-sizing: border-box; min-height: 24px;
+  padding: 2px 8px; border: 0; border-radius: 6px; background: transparent; font-size: 12px; color: var(--muted);
+  justify-content: flex-start; text-align: start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+html.mac-x.mac-x.mac-x #overviewBar.x-now .ov-chip[hidden] { display: none; }
+html.mac-x.mac-x.mac-x #overviewBar.x-now .ov-chip:hover,
+html.mac-x.mac-x.mac-x #overviewBar.x-now #ovRulesToggle:hover { background: var(--x-fill-2); color: var(--text); }
+html.mac-x.mac-x.mac-x #overviewBar.x-now #ovRulesToggle { color: var(--accent); font-weight: 500; box-shadow: none; height: auto; }
+html.mac-x.mac-x.mac-x #overviewBar.x-now #ovMedia span:last-child { overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- content: System Settings type scale, flat grouped cards on the window glass */
+html.mac-x.mac-x.mac-x main > section > h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.2; margin: 2px 0 4px; }
+html.mac-x.mac-x.mac-x main > section > .lead { font-size: 13px; color: var(--muted); max-width: 72ch; }
+html.mac-x.mac-x.mac-x main > section:not(#pages) { max-width: 880px; margin-inline: auto; }
+html.mac-x.mac-x.mac-x #crumb { display: none !important; }
+html.mac-x.mac-x.mac-x .card {
+  background: var(--x-card); border: 1px solid var(--x-hair); border-radius: 12px; box-shadow: none;
+  backdrop-filter: none; -webkit-backdrop-filter: none; padding: 16px 18px;
+}
+html.mac-x.mac-x.mac-x .card::before, html.mac-x.mac-x.mac-x .card::after { display: none; }
+html.mac-x.mac-x.mac-x .card > h3 { font-size: 13px; font-weight: 600; letter-spacing: -0.005em; margin: 0 0 10px; }
+html.mac-x.mac-x.mac-x .hint { font-size: 12px; }
+html.mac-x.mac-x.mac-x label, html.mac-x.mac-x.mac-x .field > label { font-size: 13px; }
+
+/* ---- controls */
+html.mac-x.mac-x.mac-x .btn {
+  height: 26px; min-height: 26px; padding: 0 12px; border-radius: 7px; font-size: 13px; font-weight: 500;
+  background: var(--x-control); color: var(--text); border: 0; box-shadow: 0 0 0 .5px var(--x-control-ring), 0 .5px 1.5px rgba(0, 0, 0, .12);
+  transition: transform .1s ease-out, filter .12s ease;
+}
+html.mac-x.mac-x.mac-x .btn:active { transform: scale(.97); filter: brightness(.94); }
+html.mac-x.mac-x.mac-x .btn.sm { height: 24px; min-height: 24px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
+html.mac-x.mac-x.mac-x .btn.primary { background: var(--accent); color: var(--accent-ink); box-shadow: 0 .5px 1.5px rgba(0, 0, 0, .2); }
+html.mac-x.mac-x.mac-x .btn.danger { color: var(--danger); }
+html.mac-x.mac-x.mac-x .icon-btn { border-radius: 6px; border: 0; background: transparent; }
+html.mac-x.mac-x.mac-x .icon-btn:hover { background: var(--x-fill); }
+html.mac-x.mac-x.mac-x .seg {
+  display: inline-flex; gap: 2px; padding: 2px; border: 0; border-radius: 8px; background: var(--x-fill); overflow: visible;
+}
+html.mac-x.mac-x.mac-x .seg button {
+  border: 0; border-radius: 6px; background: transparent; color: var(--text); padding: 3px 12px; font-size: 12px; font-weight: 500;
+  min-height: 22px; transition: background .15s ease;
+}
+html.mac-x.mac-x.mac-x .seg button.on { background: var(--x-seg-on); color: var(--text); font-weight: 600; box-shadow: 0 .5px 1.5px rgba(0, 0, 0, .18), 0 0 0 .5px var(--x-control-ring); }
+html.mac-x.mac-x.mac-x .switch { width: 32px; height: 19px; flex: 0 0 32px; }
+html.mac-x.mac-x.mac-x .switch span { background: var(--x-fill); box-shadow: inset 0 0 0 .5px var(--x-control-ring); }
+html.mac-x.mac-x.mac-x .switch span::after { left: 2px; top: 2px; width: 15px; height: 15px; box-shadow: 0 .5px 2px rgba(0, 0, 0, .35); }
+html.mac-x.mac-x.mac-x .switch input:checked + span { background: var(--accent); }
+html.mac-x.mac-x.mac-x .switch input:checked + span::after { left: 2px; transform: translateX(13px); }
+html.mac-x.mac-x.mac-x input[type=text], html.mac-x.mac-x.mac-x input[type=number], html.mac-x.mac-x.mac-x input[type=password],
+html.mac-x.mac-x.mac-x input[type=url], html.mac-x.mac-x.mac-x input:not([type]), html.mac-x.mac-x.mac-x select, html.mac-x.mac-x.mac-x textarea {
+  border-radius: 6px; border: 0; background: var(--x-control); font-size: 13px;
+  box-shadow: 0 0 0 .5px var(--x-control-ring), inset 0 .5px 1px rgba(0, 0, 0, .06);
+}
+html.mac-x.mac-x.mac-x input:focus, html.mac-x.mac-x.mac-x select:focus, html.mac-x.mac-x.mac-x textarea:focus {
+  outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* ---- Pages editor: one canvas with a device frame, page strip, right-hand inspector */
+html.mac-x.mac-x.mac-x #pageTabs { background: transparent; border: 0; box-shadow: none; padding: 0; margin: 6px 0 14px; backdrop-filter: none; -webkit-backdrop-filter: none; }
+html.mac-x.mac-x.mac-x #pageTabs .pt-track { gap: 2px; }
+html.mac-x.mac-x.mac-x #pageTabs .ptab {
+  border: 0; border-radius: 7px; background: transparent; padding: 4px 10px; font-size: 13px; font-weight: 500; color: var(--text); box-shadow: none;
+}
+html.mac-x.mac-x.mac-x #pageTabs .ptab:hover { background: var(--x-fill-2); }
+html.mac-x.mac-x.mac-x #pageTabs .ptab.on { background: var(--x-seg-on); box-shadow: 0 .5px 1.5px rgba(0, 0, 0, .16), 0 0 0 .5px var(--x-control-ring); }
+html.mac-x.mac-x.mac-x #pageTabs .pt-n, html.mac-x.mac-x.mac-x #pageTabs .pt-num { display: none; }
+html.mac-x.mac-x.mac-x #pageTabs .ptab.off { opacity: .45; }
+html.mac-x.mac-x.mac-x #pageTabs .ptab.off .pt-name { text-decoration: none; font-style: italic; }
+html.mac-x.mac-x.mac-x #pageTabs .pt-actions { gap: 4px; }
+html.mac-x.mac-x.mac-x #pageEditor { grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; }
+html.mac-x.mac-x.mac-x #pageStageCol { background: transparent; border: 0; box-shadow: none; padding: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+html.mac-x.mac-x.mac-x #peHead .card { background: transparent; border: 0; padding: 0 0 12px; border-radius: 0; }
+html.mac-x.mac-x.mac-x #peHead .card > .row { gap: 8px; }
+html.mac-x.mac-x.mac-x #peHead input[type=text] { font-size: 15px; font-weight: 600; background: transparent; box-shadow: none; }
+html.mac-x.mac-x.mac-x #peHead input[type=text]:hover { box-shadow: 0 0 0 .5px var(--x-control-ring); }
+html.mac-x.mac-x.mac-x #stage { background: transparent; border: 0; box-shadow: none; padding: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+html.mac-x.mac-x.mac-x .stage-bar { gap: 10px; margin-bottom: 12px; }
+html.mac-x.mac-x.mac-x .canvas-wrap { background: var(--x-canvas); border: 1px solid var(--x-hair); border-radius: 14px; padding: 28px; box-shadow: none; }
+html.mac-x.mac-x.mac-x .phone {
+  border-radius: 26px; border: 7px solid #1c1c1e; background: #0b0b0d;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .06), 0 18px 48px rgba(0, 0, 0, .35);
+}
+html.mac-x.mac-x.mac-x.mac-light .phone { border-color: #2c2c2e; }
+html.mac-x.mac-x.mac-x #peRest {
+  position: sticky; top: calc(var(--tb-h) + 16px); align-self: start;
+  max-height: calc(100vh - var(--tb-h) - 40px); overflow: auto;
+}
+html.mac-x.mac-x.mac-x #peRest .wb-card { background: var(--x-card); border: 1px solid var(--x-hair); border-radius: 12px; box-shadow: none; }
+html.mac-x.mac-x.mac-x .insp-empty { padding: 36px 18px; }
+html.mac-x.mac-x.mac-x .insp-empty-ico { width: 34px; height: 34px; border-radius: 8px; }
+html.mac-x.mac-x.mac-x .insp-empty h3 { font-size: 13px; }
+html.mac-x.mac-x.mac-x .insp-empty .hint { font-size: 12px; }
+
+/* ---- Appearance card (moved controls) */
+#macAppearanceCard .x-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; }
+#macAppearanceCard .x-row + .x-row { border-top: 1px solid var(--x-hair); }
+#macAppearanceCard .x-row > span { font-size: 13px; }
+
+/* ---- accessibility */
+@media (prefers-reduced-motion: reduce) {
+  html.mac-x.mac-x.mac-x header#hdr, html.mac-x.mac-x.mac-x .layout, html.mac-x.mac-x.mac-x #nav { transition: none; }
+  html.mac-x.mac-x.mac-x .btn:active { transform: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html.mac-x.mac-x.mac-x #nav, html.mac-x.mac-x.mac-x header#hdr { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--panel); }
+  html.mac-x.mac-x.mac-x .card { background: var(--panel); }
+}
+@media (prefers-contrast: more) {
+  html.mac-x { --x-hair: color-mix(in srgb, var(--text) 35%, transparent); }
+  html.mac-x.mac-x.mac-x .btn, html.mac-x.mac-x.mac-x .seg { box-shadow: 0 0 0 1px var(--x-hair); }
+}
+@media (max-width: 760px) {
+  html.mac-x { --sb-w: 0px; }
+  html.mac-x.mac-x.mac-x #nav { display: none; }
+}
 </style>
 </head>
 <body>
@@ -7049,6 +7295,236 @@ function renderSetup() {
   root.querySelector('.btn.primary:not([disabled])')?.focus({ preventScroll: true });
 }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && setupState && $('modal').hidden) skipSetup(); });
+
+// ---------------------------------------------------------------- macOS redesign (html.mac-x)
+// On macOS the page takes the System Settings structure: a full-height sidebar with icon tiles, a toolbar whose
+// title is the open pane, the live status at the foot of the sidebar, and settings that save themselves a moment
+// after a change, with Undo/Redo (⌘Z / ⇧⌘Z) instead of Save and Revert. Other systems keep the page as it was.
+const MAC_X_TILES = [
+  // [match in the row's address or title, icon, tile colour]
+  ['#pages', 'layout-grid', 'var(--sys-blue)'], ['#shortcuts', 'keyboard', 'var(--sys-gray)'], ['#rules', 'zap', 'var(--sys-orange)'],
+  ['#webhooks', 'plug', 'var(--sys-purple)'], ['#general', 'sliders-horizontal', 'var(--sys-gray)'], ['#advanced', 'wrench', 'var(--sys-gray)'],
+  ['weather', 'cloud-sun', 'var(--sys-cyan)'], ['ping', 'signal', 'var(--sys-green)'], ['stock', 'trending-up', 'var(--sys-green)'],
+  ['calendar', 'calendar-days', 'var(--sys-red)'], ['photo', 'image', 'var(--sys-pink)'], ['news', 'newspaper', 'var(--sys-orange)'],
+  ['camera', 'camera', 'var(--sys-gray)'], ['console', 'app-window', 'var(--sys-indigo)'], ['home assistant', 'house', 'var(--sys-teal)'],
+  ['mqtt', 'radio-tower', 'var(--sys-purple)'], ['discord', 'message-square', 'var(--sys-indigo)'], ['steam', 'gamepad-2', 'var(--sys-blue)'],
+  ['slack', 'hash', 'var(--sys-pink)'], ['obs', 'video', 'var(--sys-gray)'], ['mic', 'volume-2', 'var(--sys-red)'],
+  ['night', 'moon', 'var(--sys-indigo)'], ['window appearance', 'palette', 'var(--sys-blue)'], ['appearance', 'palette', 'var(--sys-pink)'],
+  ['display', 'sun', 'var(--sys-blue)'], ['burn', 'tv', 'var(--sys-gray)'], ['page switching', 'arrow-left-right', 'var(--sys-teal)'],
+  ['kiosk', 'lock', 'var(--sys-gray)'], ['device batter', 'battery', 'var(--sys-green)'], ['battery', 'battery', 'var(--sys-green)'],
+  ['bridge', 'smartphone', 'var(--sys-gray)'], ['control deck', 'layout-grid', 'var(--sys-orange)'], ['session', 'bot', 'var(--sys-purple)'],
+  ['openclaw', 'rocket', 'var(--sys-red)'], ['avatar', 'user', 'var(--sys-pink)'], ['llama', 'bot', 'var(--sys-orange)'],
+  ['permission', 'hand', 'var(--sys-orange)'], ['quota', 'target', 'var(--sys-teal)'], ['phone connection', 'plug', 'var(--sys-green)'],
+  ['phones', 'smartphone', 'var(--sys-blue)'], ['wi-fi', 'globe', 'var(--sys-blue)'], ['update', 'download', 'var(--sys-gray)'],
+];
+function macXTileFor(a) {
+  const key = ((a.getAttribute('href') || '') + ' ' + (a.querySelector('.nm')?.textContent || '')).toLowerCase();
+  const hit = MAC_X_TILES.find(([m]) => key.includes(m));
+  // a setting with no entry gets its area's colour, so the column never shows a blank tile
+  return hit || [null, AREA_TILE[a.closest('[data-area]')?.dataset.area] || 'settings', 'var(--sys-gray)'];
+}
+const AREA_TILE = { data: 'cloud-sun', connections: 'plug', device: 'smartphone', ai: 'bot', system: 'settings', more: 'settings' };
+const isMacX = () => document.documentElement.classList.contains('mac-x');
+
+// the Settings window's own look (macOS appearance, glass, language) is a setting like any other, not a toolbar row
+function macXAppearanceCard() {
+  if ($('macAppearanceCard')) return;
+  const appSeg = $('macAppSeg'), matSeg = $('macMatSeg'), lang = $('langSel');
+  if (!appSeg || !matSeg) return;
+  const row = (label, ctl) => h('div', { class: 'x-row' }, h('span', {}, label), ctl);
+  const card = h('div', { class: 'card', id: 'macAppearanceCard', 'data-area': 'system' },
+    h('h3', {}, tc('Window appearance')),
+    h('p', { class: 'hint' }, tc('How this Settings window looks on this Mac. The phone panel has its own appearance.')),
+    row(tc('Appearance'), appSeg), row(tc('Material'), matSeg), lang && row(tc('Language'), lang));
+  if (lang) lang.removeAttribute('style');
+  const general = $('general');
+  const after = $('controlSettings');
+  if (after && after.parentNode === general) after.after(card); else general?.append(card);
+}
+
+function macXDecorateIndex() {
+  if (!isMacX()) return;
+  document.querySelectorAll('#idxList a').forEach((a) => {
+    if (a.querySelector('.x-tile')) return;
+    const [, ico, colour] = macXTileFor(a);
+    const tile = h('span', { class: 'x-tile', 'aria-hidden': 'true' }, icon(ico));
+    tile.style.setProperty('--tile', colour);
+    a.prepend(tile);
+  });
+}
+function macXTitle() {
+  if (!isMacX()) return;
+  const row = document.querySelector('#nav a.on');
+  const name = row?.querySelector('.nm')?.textContent || t('s.nav.pages');
+  const h1 = $('hdr')?.querySelector('h1');
+  if (h1) h1.textContent = name;
+  document.title = name + ' — HyperDeck';
+}
+
+// ---- auto-save
+let xTimer = null, xSaving = false, xAgain = false, xReload = false, xUndo = [], xRedo = [], xRestoring = false, xLastErr = '';
+const X_DELAY = 900;
+function xState(kind, text) {
+  const el = $('saveState');
+  if (!el) return;
+  el.className = kind;
+  if (kind === 'saving') el.replaceChildren(h('span', { class: 'spin' }), text);
+  else if (kind === 'error') el.replaceChildren(text, ' · ', h('button', { type: 'button', onclick: () => xFlush() }, tc('Try again')));
+  else el.replaceChildren(text);
+  el.title = kind === 'error' ? xLastErr : '';
+}
+let xIdleTimer = null;
+function xSaved() {
+  xState('saved', tc('Saved'));
+  clearTimeout(xIdleTimer);
+  xIdleTimer = setTimeout(() => { if ($('saveState')?.className === 'saved') $('saveState').classList.add('idle'); }, 2500);
+}
+// the same checks Save makes; an invalid field waits, marked, instead of being saved or reloaded away
+function xValid() {
+  if (!$('lhmHelp').hidden && !$('lhmPort').checkValidity()) return false;
+  if ($('mqttSubs').querySelector('input[aria-invalid="true"]')) return false;
+  if ($('mqttActions').querySelector('[aria-invalid="true"]')) return false;
+  return true;
+}
+function xDirty() { return !!cfg && JSON.stringify(cfg) !== saved; }
+function xSchedule() {
+  clearTimeout(xTimer);
+  if (!xDirty()) return;
+  xState('edited', tc('Edited'));
+  xTimer = setTimeout(xFlush, X_DELAY);
+}
+async function xFlush() {
+  clearTimeout(xTimer);
+  if (xSaving) { xAgain = true; return; }
+  if (!cfg) return;
+  const body = JSON.stringify(cfg);
+  if (body === saved) { if ($('saveState')?.className !== 'idle') xSaved(); return; }
+  if (!xValid()) { xState('error', tc('Check the marked field')); xLastErr = ''; return; }
+  xSaving = true; xState('saving', tc('Saving…'));
+  const headers = { 'Content-Type': 'application/json' };
+  if (cfgVersion) headers['X-Config-Version'] = cfgVersion;
+  try {
+    const r = await fetch('/api/settings', { method: 'PUT', headers, body });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || t('s.couldNotSave'));
+    if (j.version) cfgVersion = j.version;
+    if (!xRestoring) { xUndo.push(saved); if (xUndo.length > 50) xUndo.shift(); xRedo = []; }
+    xRestoring = false;
+    saved = body;
+    // new rows get their ids from the agent: read the settings back once the reader is not typing in a field
+    if (body.includes('"id":""')) xReload = true;
+    xSaved();
+  } catch (err) {
+    xLastErr = err?.message || t('s.couldNotSave');
+    xState('error', tc("Couldn't save"));
+  } finally {
+    xSaving = false;
+    xSyncButtons();
+  }
+  if (xAgain) { xAgain = false; xSchedule(); }
+  xMaybeReload();
+}
+function xTyping() {
+  const a = document.activeElement;
+  return !!a && (a.matches?.('input, textarea, select, [contenteditable="true"]'));
+}
+async function xMaybeReload() {
+  if (!xReload || xSaving || xDirty() || xTyping()) return;
+  xReload = false;
+  await load({ keepView: true });
+}
+document.addEventListener('focusout', () => setTimeout(xMaybeReload, 0));
+function xSyncButtons() {
+  const dirty = xDirty();
+  $('save').disabled = !dirty; $('revert').disabled = !dirty;
+  $('hdr').classList.toggle('is-dirty', dirty);
+}
+function xRerender() {
+  forgetDeckPics();
+  renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole();
+  renderNetAdapters(); renderPhones(); renderCharge(); bindForm();
+}
+function xUndoRedo(redo) {
+  const from = redo ? xRedo : xUndo, to = redo ? xUndo : xRedo;
+  // an edit still waiting for its save is the first thing Undo takes back
+  if (!redo && xDirty()) { to.push(JSON.stringify(cfg)); cfg = JSON.parse(saved); }
+  else {
+    if (!from.length) return;
+    to.push(saved);
+    cfg = JSON.parse(from.pop());
+    xRestoring = true;
+  }
+  xRerender();
+  changed();
+  toast(redo ? tc('Redo') : tc('Undo'));
+}
+
+function macXSetup() {
+  const root = document.documentElement;
+  if (root.classList.contains('mac-x')) return;
+  root.classList.add('mac-x');
+  macXAppearanceCard();
+  // the live status moves to the foot of the sidebar
+  const bar = $('overviewBar'), nav = $('nav');
+  if (bar && nav) { bar.classList.add('x-now'); nav.append(bar); }
+  // the sidebar toggle sits in the window's title-bar strip, outside the toolbar: the toolbar's blur would pin a
+  // fixed button to the toolbar instead of the window
+  const tgl = $('navToggleBtn');
+  if (tgl) document.body.append(tgl);
+  // the same for the sidebar: a fixed column measured against the window, not against the content's layout box
+  if (nav) document.body.insertBefore(nav, document.body.firstChild);
+  const hdr = $('hdr');
+  if (hdr && !$('saveState')) {
+    const st = h('span', { id: 'saveState', class: 'idle', role: 'status', 'aria-live': 'polite' });
+    $('restartBtn').before(st);
+  }
+  // groups are always open on the Mac, like a source list
+  document.querySelectorAll('#idxList .idx-group.collapsed, #idxList .idx-rest.collapsed').forEach((g) => g.classList.remove('collapsed'));
+  if (cfg) buildIndex({ keepView: true });
+  macXTitle();
+}
+
+{
+  const baseApplyMacTheme = applyMacTheme;
+  applyMacTheme = function () {
+    baseApplyMacTheme();
+    if (document.documentElement.classList.contains('mac-ui')) macXSetup();
+  };
+  const baseBuildIndex = buildIndex;
+  buildIndex = function (opts) { baseBuildIndex(opts); macXDecorateIndex(); macXTitle(); };
+  const baseMarkIndex = markIndex;
+  markIndex = function (opts) { baseMarkIndex(opts); macXTitle(); };
+  const baseChanged = changed;
+  changed = function () {
+    baseChanged();
+    if (isMacX()) xSchedule();
+  };
+  const baseLoad = load;
+  // a fresh read of the settings starts a new history: older snapshots could undo a change made elsewhere
+  load = async function (opts) {
+    clearTimeout(xTimer);
+    await baseLoad(opts);
+    if (!opts?.keepView) { xUndo = []; xRedo = []; }
+  };
+}
+
+// ⌘S saves now, ⌘Z / ⇧⌘Z undo and redo a saved change; inside a text field they stay the field's own
+window.addEventListener('keydown', (e) => {
+  if (!isMacX() || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 's') { e.preventDefault(); e.stopImmediatePropagation(); xFlush(); return; }
+  if (k === 'z' && !xTyping() && !setupState && $('modal').hidden) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    xUndoRedo(e.shiftKey);
+  }
+}, true);
+// closing the window with an edit still waiting saves it on the way out
+window.addEventListener('pagehide', () => {
+  if (!isMacX() || !xDirty() || !xValid()) return;
+  const headers = { 'Content-Type': 'application/json' };
+  if (cfgVersion) headers['X-Config-Version'] = cfgVersion;
+  try { fetch('/api/settings', { method: 'PUT', headers, body: JSON.stringify(cfg), keepalive: true }); } catch (_) {}
+});
 
 bindIndex();
 applyLanguageUi(window.PhoneBoxI18n?.getPref() || 'auto');
