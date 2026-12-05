@@ -38,6 +38,8 @@ LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchS
 if [ "${1:-}" != "--prebuilt" ]; then
   echo "==> Building release binary"
   cargo build --manifest-path "$ROOT/Cargo.toml" --release
+  echo "==> Building Settings window"
+  cargo build --manifest-path "$ROOT/apps/hyperdeck-desktop/Cargo.toml" --release
   echo "==> Building MediaRemoteAdapter framework"
   bash "$ROOT/scripts/build-mediaremote-adapter.sh" "$MRA_STAGE_DIR"
 elif [ ! -d "$MRA_STAGE_DIR/MediaRemoteAdapter.framework" ]; then
@@ -119,12 +121,15 @@ fi
 STAGE_PARENT="$(dirname "$APP_BUNDLE")"
 mkdir -p "$STAGE_PARENT"
 STAGE_DIR="$(mktemp -d "$STAGE_PARENT/.HyperDeck.stage.XXXXXX")"
-ICON_ARGS=()
-[ -f "$ICON_PNG_SRC" ] && ICON_ARGS=(--icon "$ICON_PNG_SRC")
+PKG_ARGS=()
+[ -f "$ICON_PNG_SRC" ] && PKG_ARGS=(--icon "$ICON_PNG_SRC")
+# Native Settings window (apps/hyperdeck-desktop); without it Settings opens in the browser.
+SETTINGS_BIN_SRC="${HYPERDECK_SETTINGS_BIN:-$ROOT/apps/hyperdeck-desktop/target/release/hyperdeck-settings}"
+[ -x "$SETTINGS_BIN_SRC" ] && PKG_ARGS+=(--settings-bin "$SETTINGS_BIN_SRC")
 bash "$ROOT/scripts/package-macos.sh" \
   --bin "$BIN_SRC" \
   --mediaremote "$MRA_STAGE_DIR" \
-  ${ICON_ARGS[@]+"${ICON_ARGS[@]}"} \
+  ${PKG_ARGS[@]+"${PKG_ARGS[@]}"} \
   --version "$VERSION" \
   --out "$STAGE_DIR" \
   --sign "$SIGN_ID"

@@ -2,6 +2,7 @@
 resolver = "2"
 exclude = [
     "apps/hyperdeck-mobile",
+    "apps/hyperdeck-desktop",
 ]
 members = [
     "crates/hyperdeck-core",

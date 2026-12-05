@@ -289,10 +289,10 @@ fn wait_for_port(port: u16, within: Duration) -> bool {
     false
 }
 
+/// Show Settings: the bundled native window (HyperDeck Settings.app) or, without it, the browser.
+/// Blocking: some callers exit right after this, which would cancel a background launch.
 fn open_settings(port: u16) {
-    let _ = std::process::Command::new("open")
-        .arg(format!("http://127.0.0.1:{}/", port))
-        .spawn();
+    hyperdeck_macos::settings_window::open_blocking(port);
 }
 
 enum SetupOutcome {

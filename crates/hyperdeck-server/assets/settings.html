@@ -704,6 +704,55 @@ html.mac-ui.mac-glass.mac-light body {
   background-attachment: fixed;
 }
 
+/* ---------------------------------------------------------------- first-run setup (openSetup) */
+.setup { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgba(8, 10, 16, .46); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.setup[hidden] { display: none; }
+.setup-box { width: min(760px, 100%); max-height: calc(100vh - 48px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card, 18px); box-shadow: var(--shadow); padding: 26px 28px 22px; display: flex; flex-direction: column; gap: 16px; }
+html.mac-ui.mac-glass .setup-box { backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)); border-color: var(--glass-outer-rim); }
+.setup-steps { display: flex; gap: 6px; }
+.setup-steps i { flex: 1; height: 4px; border-radius: 4px; background: var(--line); }
+.setup-steps i.on { background: var(--accent); }
+.setup h2 { margin: 0; font-size: 22px; }
+.setup .lead { margin: 0; color: var(--muted); }
+.setup-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.setup-opt { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; background: var(--panel-2, transparent); display: flex; flex-direction: column; gap: 8px; }
+.setup-opt h4 { margin: 0; font-size: 14px; }
+.setup-opt p { margin: 0; color: var(--muted); font-size: 13px; }
+.setup-status { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+.setup-status i { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.setup-status.wait i { background: #f5a524; animation: setupPulse 1.4s ease-in-out infinite; }
+.setup-status.ok i { background: #30d158; }
+@keyframes setupPulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .setup-status.wait i { animation: none; } }
+.setup .tpl.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+.setup .tpl .rec { font-size: 11px; font-weight: 700; color: var(--accent); }
+.setup-foot { display: flex; align-items: center; gap: 10px; }
+.setup-foot .spacer { flex: 1; }
+
+/* Inside the HyperDeck window (apps/hyperdeck-desktop, `?app=1`): the header is the window's title
+   bar, so it clears the traffic lights on the left, drags the window, and no scrollbar gutter is
+   reserved (it showed as a strip down the right edge). */
+html.in-app { scrollbar-gutter: auto; }
+html.mac-ui.in-app header#hdr { padding-left: 88px; min-height: 54px; box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+
+/* Inside the HyperDeck window (apps/hyperdeck-desktop, `?app=1`) real macOS glass sits behind a
+   transparent page, so the painted backdrop above gives way to a faint tint plus the accent aura. */
+html.mac-ui.mac-glass.mac-app { background: transparent; }
+html.mac-ui.mac-glass.mac-app.mac-dark body {
+  background:
+    radial-gradient(1100px 680px at 14% -8%, color-mix(in srgb, var(--mac-aura) 14%, transparent), transparent 60%),
+    radial-gradient(880px 580px at 88% 4%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 58%),
+    rgba(10, 12, 18, 0.22);
+  background-attachment: fixed;
+}
+html.mac-ui.mac-glass.mac-app.mac-light body {
+  background:
+    radial-gradient(1050px 640px at 12% -6%, color-mix(in srgb, var(--mac-aura) 10%, transparent), transparent 60%),
+    radial-gradient(840px 580px at 54% 102%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 64%),
+    rgba(255, 255, 255, 0.14);
+  background-attachment: fixed;
+}
+
 html.mac-ui.mac-glass header {
   background: var(--glass-hdr);
   backdrop-filter: blur(36px) saturate(200%);
@@ -1759,6 +1808,7 @@ html.mac-ui .idx-title-btn { padding: 6px 10px; }
     <section id="advanced">
       <h2 data-i18n="s.nav.advanced">Advanced</h2>
       <p class="lead" data-i18n="s.adv.lead">The raw settings. "Apply JSON" loads your edits into the form; Save writes them to disk.</p>
+      <div class="card"><div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap"><span class="hint" style="margin:0">Walk through connecting a phone and picking a starter page again.</span><button class="btn sm" type="button" id="runSetup" onclick="openSetup()">Run setup again</button></div></div>
       <div class="card">
         <dl id="info"></dl>
       </div>
@@ -5815,6 +5865,8 @@ const MAC_ACCENT_PALETTE = {
 };
 let macThemeInfo = null;
 let macAppPref = 'auto';
+// Shown in the native HyperDeck window rather than a browser tab (it loads this page with ?app=1).
+const IN_APP = new URLSearchParams(location.search).get('app') === '1';
 let macMatPref = 'auto';
 try {
   const a = localStorage.getItem('pb-mac-appearance');
@@ -5836,7 +5888,7 @@ function applyMacTheme() {
   const isMac = osName === 'macos';
   if (ctrl) ctrl.hidden = !isMac;
   if (!isMac) {
-    root.classList.remove('mac-ui', 'mac-dark', 'mac-light', 'mac-glass', 'mac-solid', 'mac-graphite');
+    root.classList.remove('mac-ui', 'mac-dark', 'mac-light', 'mac-glass', 'mac-solid', 'mac-graphite', 'mac-app', 'in-app');
     root.style.removeProperty('--mac-accent');
     root.style.removeProperty('--accent');
     root.style.removeProperty('--accent-ink');
@@ -5857,11 +5909,18 @@ function applyMacTheme() {
     : macContrastInk(accentHex);
 
   root.classList.add('mac-ui');
+  root.classList.toggle('in-app', IN_APP);
+  // Dragging the header moves the window (clicks on its buttons and fields still work).
+  if (IN_APP) $('hdr')?.setAttribute('data-tauri-drag-region', 'deep');
   root.classList.toggle('mac-dark', app === 'dark');
   root.classList.toggle('mac-light', app === 'light');
   root.classList.toggle('mac-glass', mat === 'glass');
   root.classList.toggle('mac-solid', mat === 'solid');
   root.classList.toggle('mac-graphite', isGraphite);
+  // The window's native glass follows the system appearance; show through it only when the page
+  // matches, otherwise keep the page's own backdrop (e.g. forced Light while macOS is Dark).
+  const sysApp = macThemeInfo ? macThemeInfo.appearance : (sysDark ? 'dark' : 'light');
+  root.classList.toggle('mac-app', IN_APP && mat === 'glass' && sysApp === app);
   root.style.setProperty('--mac-accent', accentHex);
   root.style.setProperty('--accent', accentHex);
   root.style.setProperty('--accent-ink', accentInk);
@@ -6783,13 +6842,221 @@ function measureHeader() {
 window.addEventListener('resize', measureHeader);
 // the header grows on its own too: its buttons appear and its words change with the language
 if (window.ResizeObserver && $('hdr')) new ResizeObserver(measureHeader).observe($('hdr'));
+// ---------------------------------------------------------------- first-run setup
+// Offered once to a new user (no phone ever seen, none connected, cfg.onboarded unset), and again from
+// Advanced > "Run setup again" or ?setup=1. Steps: welcome, connect the phone (USB with the app installer,
+// or the Wi-Fi pairing dialog), pick a starter page (put first, so the phone opens on it), done.
+const SETUP_TEMPLATES = ['home', 'ai', 'music', 'focus', 'dashboard', 'openclaw'];
+let setupState = null;
+async function maybeOfferSetup() {
+  const force = new URLSearchParams(location.search).get('setup') === '1';
+  if (!force && (!cfg || cfg.onboarded)) return;
+  if (!force) {
+    try {
+      const [info, phones] = await Promise.all([
+        fetch('/api/info', { cache: 'no-store' }).then((r) => r.json()),
+        fetch('/api/phones', { cache: 'no-store' }).then((r) => r.json()),
+      ]);
+      const seen = Array.isArray(phones) ? phones : (phones?.phones || []);
+      if (info.connected || seen.length) return; // set up already, before this setup existed
+    } catch (_) { return; }
+  }
+  openSetup();
+}
+async function recommendTemplate() {
+  try {
+    const wk = await fetch('/api/work', { cache: 'no-store' }).then((r) => r.json());
+    if ((wk.sessions || []).length) return 'ai';
+  } catch (_) { /* fall through */ }
+  try {
+    const st = await fetch('/api/state', { cache: 'no-store' }).then((r) => r.json());
+    if (st.media?.playing) return 'music';
+  } catch (_) { /* fall through */ }
+  return 'home';
+}
+function openSetup() {
+  if (setupState) return;
+  let root = $('setup');
+  if (!root) {
+    root = h('div', { class: 'setup', id: 'setup', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'setupTitle' });
+    document.body.append(root);
+  }
+  setupState = { step: 0, connected: false, via: null, template: null, recommended: null, timer: 0 };
+  recommendTemplate().then((id) => {
+    if (!setupState) return;
+    setupState.recommended = id;
+    if (!setupState.template) setupState.template = id;
+    if (setupState.step === 2) renderSetup();
+  });
+  root.hidden = false;
+  renderSetup();
+}
+function closeSetup() {
+  if (!setupState) return;
+  clearInterval(setupState.timer);
+  setupState = null;
+  $('setup').hidden = true;
+}
+async function finishSetup({ addPage }) {
+  const s = setupState;
+  if (addPage && s.template) {
+    const tpl = catalog.templates.find((x) => x.id === s.template);
+    if (tpl) {
+      const widgets = JSON.parse(JSON.stringify(tpl.widgets));
+      for (const w of widgets) w.options = { ...defaultOptions(w.type), ...(w.options || {}) };
+      // first in the list with the home page on "first page": the phone opens on it
+      cfg.pages.unshift({ id: '', title: tpl.title, icon: tpl.icon, enabled: true, widgets });
+      cfg.display.homePage = null;
+      selPage = 0; selWidget = -1;
+      s.addedTitle = tpl.title;
+    }
+  }
+  cfg.onboarded = true;
+  renderPages(); changed();
+  const ok = await save();
+  if (!setupState) return;
+  if (ok === false) { toast(t('s.couldNotSave'), true); return; }
+  s.step = 3;
+  renderSetup();
+}
+async function skipSetup() {
+  cfg.onboarded = true;
+  changed();
+  closeSetup();
+  await save();
+}
+// Wi-Fi pairing needs the agent's LAN listener: turn it on, restart the agent, then open the pairing
+// dialog, all without leaving the setup.
+async function setupWifi() {
+  const s = setupState;
+  if (cfg.lan?.enabled) { pairOverWifi(); return; }
+  s.wifiBusy = tc('Turning on Wi-Fi pairing…'); renderSetup();
+  cfg.lan = { ...(cfg.lan || {}), enabled: true };
+  changed();
+  const ok = await save();
+  if (!setupState) return;
+  if (ok === false) { s.wifiBusy = null; renderSetup(); return; }
+  s.wifiBusy = tc('Restarting HyperDeck…'); renderSetup();
+  try { await fetch('/api/restart', { method: 'POST' }); } catch (_) { /* it is going down */ }
+  const started = Date.now();
+  await new Promise((r) => setTimeout(r, 1500));
+  while (Date.now() - started < 30000) {
+    try { await fetch('/api/info', { cache: 'no-store' }); break; } catch (_) { await new Promise((r) => setTimeout(r, 1000)); }
+  }
+  await load({ keepView: true });
+  if (!setupState) return;
+  s.wifiBusy = null; renderSetup();
+  pairOverWifi();
+}
+function setupPollConnection() {
+  const tick = async () => {
+    if (!setupState || setupState.step !== 1) return;
+    try {
+      const i = await fetch('/api/info', { cache: 'no-store' }).then((r) => r.json());
+      if (!setupState) return;
+      setupState.info = i;
+      setupState.connected = !!i.connected;
+      setupState.via = i.via || null;
+      renderSetup();
+    } catch (_) { /* the agent restarts; try again on the next tick */ }
+  };
+  clearInterval(setupState.timer);
+  setupState.timer = setInterval(tick, 1500);
+  tick();
+}
+function renderSetup() {
+  const s = setupState;
+  if (!s) return;
+  const root = $('setup');
+  const steps = h('div', { class: 'setup-steps', 'aria-hidden': 'true' }, ...[0, 1, 2, 3].map((i) => h('i', { class: i <= s.step ? 'on' : '' })));
+  const btn = (label, onclick, cls = 'btn') => h('button', { class: cls, type: 'button', onclick }, label);
+  const foot = (...kids) => h('div', { class: 'setup-foot' }, ...kids);
+  let body;
+  if (s.step === 0) {
+    body = [
+      h('h2', { id: 'setupTitle' }, tc('Welcome to HyperDeck')),
+      h('p', { class: 'lead' }, tc('Turn a spare Android phone or tablet into a live panel for this Mac: your AI agents, music, system stats, shortcuts and more. Setup takes about two minutes.')),
+      foot(btn(tc('Skip setup'), skipSetup), h('span', { class: 'spacer' }), btn(tc('Get started'), () => { s.step = 1; renderSetup(); setupPollConnection(); }, 'btn primary')),
+    ];
+  } else if (s.step === 1) {
+    const i = s.info || {};
+    const devices = (i.devices || []).length;
+    const missing = (i.appMissing || []).length;
+    let status;
+    if (s.connected) status = h('div', { class: 'setup-status ok' }, h('i'), tc('Phone connected') + (s.via ? ` · ${s.via}` : ''));
+    else if (missing) status = h('div', { class: 'setup-status wait' }, h('i'), tc('Phone found: install the HyperDeck app on it'));
+    else if (devices) status = h('div', { class: 'setup-status wait' }, h('i'), tc('Phone found: open the HyperDeck app on it'));
+    else status = h('div', { class: 'setup-status wait' }, h('i'), tc('Waiting for a phone…'));
+    const install = missing && !s.connected
+      ? btn(s.installing ? tc('Installing…') : tc('Install the phone app'), async () => {
+        s.installing = true; renderSetup();
+        try {
+          const r = await fetch('/api/phone/install', { method: 'POST' });
+          const j = await r.json().catch(() => ({}));
+          toast(r.ok ? tc('Installed — the panel opens in a few seconds') : (j.error || tc('Could not install it')), !r.ok);
+        } catch (_) { toast(tc('Could not install it'), true); }
+        if (setupState) { setupState.installing = false; renderSetup(); }
+      }, 'btn sm primary')
+      : null;
+    body = [
+      h('h2', { id: 'setupTitle' }, tc('Connect your phone')),
+      h('p', { class: 'lead' }, tc('Use a USB cable, or pair over Wi-Fi. This page notices the phone by itself.')),
+      status,
+      h('div', { class: 'setup-opts' },
+        h('div', { class: 'setup-opt' },
+          h('h4', {}, tc('USB (recommended)')),
+          h('p', {}, tc('Turn on USB debugging on the phone (Settings › About phone › tap "Build number" 7 times, then Developer options › USB debugging), plug it in, and allow this Mac when the phone asks.')),
+          install),
+        h('div', { class: 'setup-opt' },
+          h('h4', {}, tc('Wi-Fi')),
+          h('p', {}, tc('Scan a code with the phone to download the app and pair it, no cable needed. The phone and this Mac must be on the same network.')),
+          s.wifiBusy
+            ? h('div', { class: 'setup-status wait' }, h('i'), s.wifiBusy)
+            : btn(cfg.lan?.enabled ? tc('Pair over Wi-Fi…') : tc('Turn on Wi-Fi pairing'), setupWifi, 'btn sm'))),
+      foot(
+        btn(tc('Back'), () => { s.step = 0; clearInterval(s.timer); renderSetup(); }),
+        h('span', { class: 'spacer' }),
+        btn(tc('Connect later'), () => { s.step = 2; clearInterval(s.timer); renderSetup(); }),
+        h('button', { class: 'btn primary', type: 'button', disabled: !s.connected, onclick: () => { s.step = 2; clearInterval(s.timer); renderSetup(); } }, tc('Next'))),
+    ];
+  } else if (s.step === 2) {
+    const tpls = SETUP_TEMPLATES.map((id) => catalog.templates.find((x) => x.id === id)).filter(Boolean);
+    body = [
+      h('h2', { id: 'setupTitle' }, tc('Pick a starter page')),
+      h('p', { class: 'lead' }, tc('It becomes the first page on the phone. You can change every widget afterwards, or add more pages.')),
+      h('div', { class: 'tpl-grid' }, ...tpls.map((tpl) => h('button', {
+        class: 'tpl' + (s.template === tpl.id ? ' on' : ''), type: 'button', 'aria-pressed': String(s.template === tpl.id),
+        onclick: () => { s.template = tpl.id; renderSetup(); },
+      }, miniMap(tpl.widgets), h('b', {}, rich(`${tpl.icon} ${tpl.title}`)),
+      s.recommended === tpl.id ? h('span', { class: 'rec' }, tc('Recommended for you')) : null,
+      h('small', {}, tpl.desc)))),
+      foot(
+        btn(tc('Back'), () => { s.step = 1; renderSetup(); setupPollConnection(); }),
+        h('span', { class: 'spacer' }),
+        btn(tc('Keep my pages'), () => finishSetup({ addPage: false })),
+        btn(tc('Add this page'), () => finishSetup({ addPage: true }), 'btn primary')),
+    ];
+  } else {
+    body = [
+      h('h2', { id: 'setupTitle' }, tc('You are all set')),
+      h('p', { class: 'lead' }, s.addedTitle
+        ? tc('"{page}" is now the first page on your phone. Edit it here in Pages, or add more from the widget gallery.').replace('{page}', () => s.addedTitle)
+        : tc('Your pages are ready. Edit them here in Pages, or add more from the widget gallery.')),
+      foot(h('span', { class: 'spacer' }), btn(tc('Open Settings'), () => { closeSetup(); location.hash = '#pages'; }, 'btn primary')),
+    ];
+  }
+  root.replaceChildren(h('div', { class: 'setup-box' }, steps, ...body));
+  root.querySelector('.btn.primary:not([disabled])')?.focus({ preventScroll: true });
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && setupState && $('modal').hidden) skipSetup(); });
+
 bindIndex();
 applyLanguageUi(window.PhoneBoxI18n?.getPref() || 'auto');
 buildIndex();
 route();
 measureHeader();
 fitLeads();
-load();
+load().then(maybeOfferSetup);
 pollOverview();
 setInterval(loadInfo, 5000);
 </script>

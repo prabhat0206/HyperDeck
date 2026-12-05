@@ -1,0 +1,35 @@
+[package]
+name = "hyperdeck-desktop"
+version = "0.10.4"
+description = "HyperDeck Settings window (Tauri v2 helper bundled inside HyperDeck.app)"
+authors = ["Prabhat Ranjan <Prabhat0206@hotmail.com>"]
+edition = "2024"
+license = "MIT"
+
+# Its own workspace (like apps/hyperdeck-mobile): the agent build stays free of Tauri.
+[workspace]
+
+[[bin]]
+name = "hyperdeck-settings"
+path = "src/main.rs"
+
+[features]
+# Serve the bundled ui/ instead of a dev server. The Tauri CLI turns this on for its builds; we build
+# with plain cargo (scripts/install-macos.sh, CI), so it is on by default.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# macos-private-api: a transparent webview over the native vibrancy material.
+tauri = { version = "2", features = ["macos-private-api"] }
+tauri-plugin-window-state = "2"
+url = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
