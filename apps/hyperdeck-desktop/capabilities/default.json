@@ -1,7 +1,18 @@
 {
   "$schema": "https://schema.tauri.app/config/2/capability",
   "identifier": "default",
-  "description": "The Settings window loads the agent's own page over HTTP and needs no Tauri commands; the window-state plugin is driven from Rust.",
-  "windows": ["main"],
-  "permissions": []
+  "description": "The Settings page (served by the local agent) may only drag and zoom its own window from its header; it gets no other Tauri commands.",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*/*",
+      "http://localhost:*/*"
+    ]
+  },
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
 }

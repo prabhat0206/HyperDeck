@@ -704,6 +704,12 @@ html.mac-ui.mac-glass.mac-light body {
   background-attachment: fixed;
 }
 
+/* Inside the HyperDeck window (apps/hyperdeck-desktop, `?app=1`): the header is the window's title
+   bar, so it clears the traffic lights on the left, drags the window, and no scrollbar gutter is
+   reserved (it showed as a strip down the right edge). */
+html.in-app { scrollbar-gutter: auto; }
+html.mac-ui.in-app header#hdr { padding-left: 88px; min-height: 54px; box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+
 /* Inside the HyperDeck window (apps/hyperdeck-desktop, `?app=1`) real macOS glass sits behind a
    transparent page, so the painted backdrop above gives way to a faint tint plus the accent aura. */
 html.mac-ui.mac-glass.mac-app { background: transparent; }
@@ -5856,7 +5862,7 @@ function applyMacTheme() {
   const isMac = osName === 'macos';
   if (ctrl) ctrl.hidden = !isMac;
   if (!isMac) {
-    root.classList.remove('mac-ui', 'mac-dark', 'mac-light', 'mac-glass', 'mac-solid', 'mac-graphite', 'mac-app');
+    root.classList.remove('mac-ui', 'mac-dark', 'mac-light', 'mac-glass', 'mac-solid', 'mac-graphite', 'mac-app', 'in-app');
     root.style.removeProperty('--mac-accent');
     root.style.removeProperty('--accent');
     root.style.removeProperty('--accent-ink');
@@ -5877,6 +5883,9 @@ function applyMacTheme() {
     : macContrastInk(accentHex);
 
   root.classList.add('mac-ui');
+  root.classList.toggle('in-app', IN_APP);
+  // Dragging the header moves the window (clicks on its buttons and fields still work).
+  if (IN_APP) $('hdr')?.setAttribute('data-tauri-drag-region', 'deep');
   root.classList.toggle('mac-dark', app === 'dark');
   root.classList.toggle('mac-light', app === 'light');
   root.classList.toggle('mac-glass', mat === 'glass');

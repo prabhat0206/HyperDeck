@@ -18,7 +18,10 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::utils::config::WindowEffectsConfig;
 use tauri::webview::NewWindowResponse;
 use tauri::window::{Effect, EffectState};
-use tauri::{AppHandle, Manager, RunEvent, TitleBarStyle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, LogicalPosition, Manager, RunEvent, TitleBarStyle, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 const DEFAULT_PORT: u16 = 8765;
@@ -189,7 +192,12 @@ fn main() {
                     color: None,
                     interactive: false,
                 })
-                .title_bar_style(TitleBarStyle::Transparent)
+                // Unified title bar (like System Settings): the page's own header is the title bar.
+                // The page reserves room for the traffic lights and marks the header as a drag
+                // region (see capabilities/default.json and settings.html `html.in-app`).
+                .title_bar_style(TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(LogicalPosition::new(20.0, 27.0))
                 .on_navigation(move |url| {
                     if stays_in_window(url, port) {
                         return true;
