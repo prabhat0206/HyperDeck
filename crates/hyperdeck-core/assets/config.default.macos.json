@@ -2,6 +2,9 @@
   // HyperDeck settings. Easiest to edit at http://127.0.0.1:8765.
   // Manual edits are picked up on the next request; no restart needed.
 
+  // The first-run setup in Settings (connect a phone, pick a starter page) has not run yet
+  "onboarded": false,
+
   // Only use the phone with this serial number (null = every connected Android device)
   "deviceSerial": null,
   "ignoredDeviceSerials": [],

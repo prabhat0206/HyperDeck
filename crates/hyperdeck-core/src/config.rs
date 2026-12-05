@@ -398,6 +398,11 @@ pub struct AgentConfig {
     pub mqtt: MqttConfig,
     pub phone_mic: PhoneMicConfig,
     pub voice_avatar: VoiceAvatarConfig,
+    /// Set once the first-run setup in Settings was finished or skipped, so it is not offered again.
+    /// A settings file without the key predates the setup and belongs to someone already set up, so
+    /// a missing key reads as true; the file written on a fresh install says `false` explicitly.
+    #[serde(default = "default_true")]
+    pub onboarded: bool,
 }
 
 impl Default for AgentConfig {
@@ -447,6 +452,7 @@ impl Default for AgentConfig {
             mqtt: MqttConfig::default(),
             phone_mic: PhoneMicConfig::default(),
             voice_avatar: VoiceAvatarConfig::default(),
+            onboarded: false,
         }
     }
 }
@@ -4157,6 +4163,16 @@ pub fn apply_note_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn onboarded_is_true_for_existing_configs_and_false_for_fresh_installs() {
+        let old = parse_config_jsonc(r#"{ "pages": [] }"#).unwrap();
+        assert!(old.onboarded, "a settings file from before the setup existed counts as set up");
+        let fresh = parse_config_jsonc(crate::paths::DEFAULT_MACOS_CONFIG).unwrap();
+        assert!(!fresh.onboarded, "a fresh install offers the first-run setup");
+        let done = parse_config_jsonc(r#"{ "onboarded": true }"#).unwrap();
+        assert!(done.onboarded);
+    }
 
     #[test]
     fn voice_avatar_normalize_keeps_valid_entries_and_selection() {
