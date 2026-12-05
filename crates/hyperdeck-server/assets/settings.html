@@ -6,6 +6,19 @@
 <title>HyperDeck Settings</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="alternate icon" href="/favicon.ico">
+<script>
+// The agent's system is only known after /api/info, which the page asks for once it has loaded: without this, the
+// macOS window painted the generic layout first and switched a moment later. The last macOS look (classes and accent)
+// is remembered and put back before the first paint; /api/info then confirms or corrects it.
+try {
+  const last = JSON.parse(localStorage.getItem('pb-mac-look') || 'null');
+  if (last && last.os === 'macos') {
+    const root = document.documentElement;
+    root.className = last.cls;
+    for (const [k, v] of Object.entries(last.vars || {})) root.style.setProperty(k, v);
+  }
+} catch (_) {}
+</script>
 <style>
 :root {
   --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f8f9fb; --line: #e3e6eb; --text: #14171c; --muted: #6b7280;
@@ -6406,6 +6419,7 @@ async function loadInfo() {
     const osBefore = osName;
     osName = i.os || 'windows';
     macThemeInfo = osName === 'macos' ? (i.macosTheme || null) : null;
+    try { if (macThemeInfo) localStorage.setItem('pb-mac-theme-info', JSON.stringify(macThemeInfo)); } catch (_) {}
     applyOsUi();
     if (window.PhoneBoxI18n && osName !== osBefore) window.PhoneBoxI18n.applyDom();
     pill.className = 'pill' + (i.connected ? ' on' : '');
@@ -7476,10 +7490,14 @@ function xUndoRedo(redo) {
   toast(redo ? tc('Redo') : tc('Undo'));
 }
 
+// the class can already be there (put back from the last visit before the first paint), so a flag says whether the
+// page itself has been rearranged yet
+let macXReady = false;
 function macXSetup() {
   const root = document.documentElement;
-  if (root.classList.contains('mac-x')) return;
   root.classList.add('mac-x');
+  if (macXReady) return;
+  macXReady = true;
   macXAppearanceCard();
   // the live status moves to the foot of the sidebar
   const bar = $('overviewBar'), nav = $('nav');
@@ -7509,7 +7527,14 @@ function macXSetup() {
   const baseApplyMacTheme = applyMacTheme;
   applyMacTheme = function () {
     baseApplyMacTheme();
-    if (document.documentElement.classList.contains('mac-ui')) macXSetup();
+    const root = document.documentElement;
+    if (root.classList.contains('mac-ui')) macXSetup();
+    else root.classList.remove('mac-x');
+    try {
+      const vars = {};
+      for (const k of ['--mac-accent', '--accent', '--accent-ink']) { const v = root.style.getPropertyValue(k); if (v) vars[k] = v; }
+      localStorage.setItem('pb-mac-look', JSON.stringify({ os: osName, cls: root.className, vars }));
+    } catch (_) {}
   };
   const baseBuildIndex = buildIndex;
   buildIndex = function (opts) { baseBuildIndex(opts); macXDecorateIndex(); macXTitle(); };
@@ -7528,6 +7553,17 @@ function macXSetup() {
     if (!opts?.keepView) { xUndo = []; xRedo = []; }
   };
 }
+
+// the native window only exists on macOS, and the last visit's look says the same in a browser: lay the page out for
+// macOS now instead of after /api/info (which still runs and corrects a wrong guess)
+try {
+  const lastOs = JSON.parse(localStorage.getItem('pb-mac-look') || 'null')?.os;
+  if (IN_APP || lastOs === 'macos') {
+    osName = 'macos';
+    try { macThemeInfo = JSON.parse(localStorage.getItem('pb-mac-theme-info') || 'null'); } catch (_) {}
+    applyOsUi();
+  }
+} catch (_) {}
 
 // ⌘S saves now, ⌘Z / ⇧⌘Z undo and redo a saved change; inside a text field they stay the field's own
 window.addEventListener('keydown', (e) => {
