@@ -123,4 +123,4 @@ Log of features, platform integrations, and fixes implemented in **HyperDeck** (
 ## Documentation
 - `ROADMAP.md`: Phase status (companion app, OpenClaw and releases shipped), the voice avatar companion track, iOS, branding/distribution, and what is next.
 - `art/voice-avatar/VROID_GUIDE.md`: Making a custom 3D VRM character in VRoid Studio and importing it in Mac Settings.
-- `ACHEIVE.md`: Living log of HyperDeck features implemented to date.
+- `ACHIEVEMENTS.md`: Living log of HyperDeck features implemented to date.

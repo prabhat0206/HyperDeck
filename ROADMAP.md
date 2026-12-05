@@ -6,7 +6,7 @@ Product and engineering roadmap for **HyperDeck** (`prabhat0206/HyperDeck`), seq
 
 ## Phase 1 — New Tauri Companion Project (Based on Existing `PhoneBox` APK)
 
-> **Status: shipped for Android** (`431753c`). The Tauri v2 app `com.prabhat.hyperdeck.panel` with pinned-TLS pairing, the Kotlin native plugin and dual-package ADB discovery is in daily use. See `ACHEIVE.md` #8.
+> **Status: shipped for Android** (`431753c`). The Tauri v2 app `com.prabhat.hyperdeck.panel` with pinned-TLS pairing, the Kotlin native plugin and dual-package ADB discovery is in daily use. See `ACHIEVEMENTS.md` #8.
 
 Replace the unmodified `PhoneBox-0.10.4.apk` (`net.oxog.phonebox.deskpanel`) by building a brand-new **Tauri v2** companion project (`HyperDeck Mobile`) that wraps the existing `www/` panel assets (`crates/hyperdeck-server/assets/www/`) and ships **Android first** while establishing the shared Rust + WebView foundation for iOS.
 
@@ -29,7 +29,7 @@ Replace the unmodified `PhoneBox-0.10.4.apk` (`net.oxog.phonebox.deskpanel`) by 
 
 ## Phase 2 — OpenClaw Integration (Sessions, Approvals & Realtime Voice)
 
-> **Status: shipped** (`cb28157`, with relay and Android fixes in `2517d4a` and `9c9a7ec`). Gateway sessions, transcripts, approvals, cron and full-duplex Realtime Voice Talk are live. See `ACHEIVE.md` #9.
+> **Status: shipped** (`cb28157`, with relay and Android fixes in `2517d4a` and `9c9a7ec`). Gateway sessions, transcripts, approvals, cron and full-duplex Realtime Voice Talk are live. See `ACHIEVEMENTS.md` #9.
 >
 > **Still open:**
 > - A typed prompt sent while the realtime relay already has an agent run open is accepted as steering but never answered aloud. The gateway's reply needs logging, and a spoken fallback when the steer only queues.
@@ -62,7 +62,7 @@ The OpenClaw Voice widget's character, with its character and background as inde
 > - Mac Settings › Voice avatar for importing `.vrm` models and background pictures, with per-model zoom, height and brightness
 > - Android WebView crash hardening for WebGL
 >
-> See `ACHEIVE.md` #10–#11.
+> See `ACHIEVEMENTS.md` #10–#11.
 
 - **Personal characters:**
   - Build your own character in VRoid Studio following `art/voice-avatar/VROID_GUIDE.md`, with 2048 px textures, VRM 1.0 and an author licence set, then import it in Mac Settings.
@@ -99,7 +99,7 @@ Extend the Phase 1 Tauri v2 project to **iOS / iPadOS** (`tauri ios`) and pair i
 
 ## Phase 4 — HyperDeck Branding, Distribution & Cross-Platform Parity
 
-> **Status: partly shipped.** See `ACHEIVE.md` #12–#13.
+> **Status: partly shipped.** See `ACHIEVEMENTS.md` #12–#13.
 > - **Done:** HyperDeck brand assets; signed Android APK; signed macOS zip and DMG; nightly and versioned releases; the Homebrew cask in `prabhat0206/homebrew-tap`; a one-line installer; the LaunchAgent install that survives updates; a native Settings window with macOS glass; first-run setup.
 > - **Open:**
 >   - **Notarisation** needs an Apple Developer ID; until then the README explains the Gatekeeper step.

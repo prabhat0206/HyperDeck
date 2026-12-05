@@ -8,9 +8,22 @@
   <a href="https://github.com/prabhat0206/HyperDeck/actions/workflows/ci.yml"><img src="https://github.com/prabhat0206/HyperDeck/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="ROADMAP.md"><b>Roadmap</b></a> ·
+  <a href="ACHIEVEMENTS.md"><b>What's shipped</b></a> ·
+  <a href="https://github.com/prabhat0206/HyperDeck/releases"><b>Releases</b></a> ·
+  <a href="CONTRIBUTING.md"><b>Contributing</b></a>
+</p>
+
 **HyperDeck** is a native **Rust rewrite** of the [PhoneBox](https://github.com/ersinkoc/phonebox) desktop agent for macOS, maintained by **Prabhat Ranjan**.
 
 It implements full HTTP, HTTPS/TLS, SSE, WebSocket, and ADB wire compatibility with the unmodified `PhoneBox` Android companion app (`0.10.4`), replacing the `.NET 10` CLR runtime and frequent subprocess forks with native macOS FFI (`Mach`, `IOKit`, `CoreAudio`, `CoreGraphics`, `libproc`, `NSPasteboard`, `UNUserNotificationCenter`) and persistent sockets.
+
+## Project status
+
+- **Shipped:** the native Rust macOS agent; the Tauri Android companion app; OpenClaw sessions, approvals and full-duplex Realtime Voice Talk with a painted or 3D (VRM) voice avatar; signed releases with a Homebrew cask, DMG and one-line installer; and a native Settings window with macOS glass and a first-run setup. Details and commits are in [ACHIEVEMENTS.md](ACHIEVEMENTS.md).
+- **Next:** an AI approvals hub (diff previews, an agent wall, quota forecasts), realtime voice fixes, a meeting mode, a public demo, and a widget SDK. Then iOS/iPadOS and Windows/Linux. See [ROADMAP.md](ROADMAP.md).
 
 ## Highlights
 
