@@ -99,6 +99,14 @@ Extend the Phase 1 Tauri v2 project to **iOS / iPadOS** (`tauri ios`) and pair i
 
 ## Phase 4 — HyperDeck Branding, Distribution & Cross-Platform Parity
 
+> **Status: partly shipped.** See `ACHEIVE.md` #12–#13.
+> - **Done:** HyperDeck brand assets; signed Android APK; signed macOS zip and DMG; nightly and versioned releases; the Homebrew cask in `prabhat0206/homebrew-tap`; a one-line installer; the LaunchAgent install that survives updates; a native Settings window with macOS glass; first-run setup.
+> - **Open:**
+>   - **Notarisation** needs an Apple Developer ID; until then the README explains the Gatekeeper step.
+>   - The in-app **self-updater** (`post_update_check` / `post_update_apply`).
+>   - The menu bar **quick-popover**.
+>   - Windows and Linux theme parity.
+
 - **Original HyperDeck Brand Assets**:
   - Design and embed dedicated HyperDeck `.icns` / `.ico` app icons, macOS menu bar glyph, mobile app icons, and favicon (replacing `phonebox.ico` in `crates/hyperdeck-server/assets/` and `scripts/install-macos.sh`).
 - **Automated Releases & Self-Updater** (`.github/workflows/release.yml`, `crates/hyperdeck-server/src/routes_core.rs`):
@@ -108,3 +116,23 @@ Extend the Phase 1 Tauri v2 project to **iOS / iPadOS** (`tauri ios`) and pair i
   - Optional AppKit Liquid Glass quick-popover from the menu bar icon showing live connection status, active AI sessions, and quick page-jump without opening the browser.
 - **Windows & Linux Theme Parity** (`crates/hyperdeck-server/assets/settings.html`):
   - Extend `GET /api/info` and `settings.html` beyond macOS to adapt to Windows 11 Fluent/Mica registry settings (`AppsUseLightTheme`, `SystemUsesLightTheme`, DWM accent) and Linux XDG Desktop Portal (`org.freedesktop.portal.Settings`).
+
+---
+
+## Next Up — Making HyperDeck Matter to More People
+
+Picked after the install and onboarding work, in this order:
+
+1. **Ship what just merged:**
+   - Check the native window by hand: ✕ removes the Dock icon, the traffic lights line up, glass, file pickers.
+   - Check first-run setup on a fresh install.
+   - Tag `v0.10.5` so Homebrew and DMG users get the native window and setup.
+   - Add Gradle caching to the Android CI jobs, which keep failing on Maven Central `429 Too Many Requests` rate limits.
+2. **AI approvals hub:**
+   - Diff previews on the phone for file-edit approvals, with Approve, Deny, and "allow this session for 10 minutes".
+   - An agent wall: one card per running agent (Claude Code, Codex, Cursor, OpenClaw, Warp) with its current step, elapsed time, tokens and cost, a Stop button, and a buzz when one needs you.
+   - Quota forecasts on the quota rings.
+3. **Realtime voice loose ends:** the open items under Phase 2, then verify 3D-avatar lip-sync end to end.
+4. **Meeting mode:** detect Zoom, Meet or Teams and show mute, camera, leave, a timer and the next meeting.
+5. **Public demo site:** the panel in preview mode on GitHub Pages with sample data, linked from the README.
+6. **Ecosystem:** a widget SDK with a template repo, page and theme sharing, and a documented `/api/push` for scripts; later, Windows and Linux agents.

@@ -98,9 +98,29 @@ Log of features, platform integrations, and fixes implemented in **HyperDeck** (
   - Detaching or freeing a live WebGL canvas crashed the compositor's `RenderThread`, which showed up as white flashes and garbage, then a segfault. Settings now cover the character instead of removing it, canvases are hidden, parked and freed over two frames, textures over 1024 px are downscaled on phones (one VRoid export fell from about 259 MB to about 70 MB of GPU memory), and a lost context rebuilds the 3D character or falls back to the painted one.
 - **Bundled characters and guide:** the built-in painted character is "Lavender"; pixiv's freely licensed VRM sample ships as a placeholder 3D character; `art/voice-avatar/VROID_GUIDE.md` explains how to make your own in VRoid Studio.
 
+### 12. Signed Releases, Homebrew Cask & LaunchAgent Install (`cf22bfb`, `8a98145`, `8f17b76`, `547d5b6`, `43c4114`, `65016cf`, `cd69a96`, `c05181a`, `a117ff0`, `42a93df`)
+- **Release signing:** the Android release APK is signed from a keystore (`keystore.properties` or `ANDROID_KEYSTORE_*` secrets), and macOS builds are signed with a code-signing identity imported in CI. CI and release workflows are hardened, the x86_64 macOS release build is dropped, and Android host tests get their Linux dependencies.
+- **Release channels:** pushes to `main` refresh a single **nightly** pre-release; only `v*` tags (matching `Cargo.toml` and `package.json`) publish versioned releases. macOS ships `HyperDeck.app` as a signed **zip and DMG**, and tagged releases update `prabhat0206/homebrew-tap`.
+- **Homebrew cask and installer:** `brew install --cask hyperdeck`, plus a checksum-verified one-line installer (`scripts/install.sh`, with `--uninstall`). A CI job installs and uninstalls the cask from each fresh build before anything is published. The cask only clears quarantine and asks the user to open HyperDeck once, since Homebrew's sandbox can neither load LaunchAgents nor open apps.
+- **LaunchAgent instead of SMAppService:** without an Apple Team ID, macOS pinned the `SMAppService` login item to the first build's code hash, so every update left the agent unable to start (exit 78). The agent is now a per-user LaunchAgent in `~/Library/LaunchAgents` that starts the binary by path. Opening `HyperDeck.app` from Applications installs or starts it and opens Settings; `hyperdeck --setup-agent` (re)installs it. Old registrations are migrated away, and `scripts/package-macos.sh` builds and signs the app for both local installs and CI.
+
+### 13. Native Settings Window, macOS Glass & First-Run Setup (`8c0d755`, `3997143`, `aa31ed7`, `5946efb`, PR #1)
+- **Native Settings window:** `HyperDeck.app` bundles a small Tauri v2 helper, `Contents/Helpers/HyperDeck Settings.app` (`apps/hyperdeck-desktop`, about 4.5 MB), that shows the agent's own Settings page instead of a browser tab.
+  - HyperDeck has a Dock icon only while the window is open. Closing it (✕, ⌘W, ⌘Q) quits only the helper, so the agent keeps running behind its menu bar icon.
+  - "Open Settings" and Finder launches go through LaunchServices, which focuses an open window instead of starting a second one. Dev builds fall back to the browser.
+  - When the agent isn't running, a startup screen starts it with `--setup-agent` and points to Login Items if macOS needs approval.
+- **macOS look:** real window vibrancy behind a transparent page; Settings drops its painted Liquid Glass backdrop for it when its appearance matches the system's. The page header is the window's unified title bar (traffic lights inside, drag to move, double-click to zoom); a capability lets only the local Settings origin start dragging or zoom the window. Outside links open in the default browser.
+- **First-run setup:** a fresh install opens Settings on a short setup.
+  1. Welcome.
+  2. Connect the phone: a live USB status with the phone-app installer, or Wi-Fi pairing, which turns pairing on and restarts the agent when needed.
+  3. Pick a starter page: templates with previews and a recommendation from what's running; the chosen page goes first, so the phone opens on it.
+  4. Done.
+  - The `onboarded` setting records it. A missing key reads as true, so existing installs never see it. Advanced › "Run setup again" and `?setup=1` reopen it.
+- **Packaging and CI:** `package-macos.sh --settings-bin` builds and signs the nested bundle; the installer, release workflow (zip, DMG, cask) and CI build, lint and test the helper; the cask smoke test checks it is signed, opens on first launch, and that closing it leaves the agent running.
+
 ---
 
 ## Documentation
-- `ROADMAP.md`: Phase status (companion app and OpenClaw shipped), the voice avatar companion track, iOS, and branding/distribution.
+- `ROADMAP.md`: Phase status (companion app, OpenClaw and releases shipped), the voice avatar companion track, iOS, branding/distribution, and what is next.
 - `art/voice-avatar/VROID_GUIDE.md`: Making a custom 3D VRM character in VRoid Studio and importing it in Mac Settings.
 - `ACHEIVE.md`: Living log of HyperDeck features implemented to date.
