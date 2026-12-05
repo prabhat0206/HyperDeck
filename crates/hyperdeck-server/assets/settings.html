@@ -869,7 +869,7 @@ html.mac-ui select,
 html.mac-ui textarea {
   border-radius: var(--radius-ctrl);
 }
-html.mac-ui #langSel { border-radius: 999px !important; padding: 5px 12px !important; }
+html.mac-ui:not(.mac-x) #langSel { border-radius: 999px !important; padding: 5px 12px !important; }
 html.mac-ui nav a { border-radius: 10px; padding: 7px 10px; font-size: 13px; }
 html.mac-ui nav a.on {
   background: color-mix(in srgb, var(--accent) 18%, rgba(255, 255, 255, 0.08));
@@ -1242,11 +1242,27 @@ html.mac-x.mac-x.mac-x .switch span { background: var(--x-fill); box-shadow: ins
 html.mac-x.mac-x.mac-x .switch span::after { left: 2px; top: 2px; width: 15px; height: 15px; box-shadow: 0 .5px 2px rgba(0, 0, 0, .35); }
 html.mac-x.mac-x.mac-x .switch input:checked + span { background: var(--accent); }
 html.mac-x.mac-x.mac-x .switch input:checked + span::after { left: 2px; transform: translateX(13px); }
-html.mac-x.mac-x.mac-x input[type=text], html.mac-x.mac-x.mac-x input[type=number], html.mac-x.mac-x.mac-x input[type=password],
-html.mac-x.mac-x.mac-x input[type=url], html.mac-x.mac-x.mac-x input:not([type]), html.mac-x.mac-x.mac-x select, html.mac-x.mac-x.mac-x textarea {
-  border-radius: 6px; border: 0; background: var(--x-control); font-size: 13px;
+/* one field metric everywhere (System Settings: 28px): text, password, number, url, search, time, select. The base
+   rule pads only some input types, and WebKit's native select ignores padding, so every kind is sized here. */
+html.mac-x.mac-x.mac-x :is(input:is([type=text], [type=number], [type=password], [type=url], [type=email], [type=search], [type=time], [type=date], :not([type])), select) {
+  box-sizing: border-box; height: 28px; min-height: 28px; padding: 0 9px; line-height: 28px;
+  border-radius: 6px; border: 0; background-color: var(--x-control); font-size: 13px; color: var(--text);
   box-shadow: 0 0 0 .5px var(--x-control-ring), inset 0 .5px 1px rgba(0, 0, 0, .06);
 }
+html.mac-x.mac-x.mac-x select {
+  -webkit-appearance: none; appearance: none; padding-right: 26px; cursor: default;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12'%3E%3Cpath d='M1 4.5 4 1.5l3 3M1 7.5l3 3 3-3' fill='none' stroke='%238e8e93' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 9px center; background-size: 8px 12px;
+}
+html.mac-x.mac-x.mac-x textarea {
+  box-sizing: border-box; padding: 6px 9px; border-radius: 6px; border: 0; background: var(--x-control); font-size: 13px;
+  box-shadow: 0 0 0 .5px var(--x-control-ring), inset 0 .5px 1px rgba(0, 0, 0, .06);
+}
+html.mac-x.mac-x.mac-x .btn:not(.sm) { height: 28px; min-height: 28px; }   /* a button beside a field lines up with it */
+/* the open setting takes focus for keyboard and VoiceOver users; it is a pane, not a control, so no focus ring */
+html.mac-x.mac-x.mac-x .card:focus, html.mac-x.mac-x.mac-x .card:focus-visible { outline: none; }
+html.mac-x.mac-x.mac-x.mac-x .idx-filter input { padding-inline: 30px 42px; background-color: var(--x-fill); box-shadow: none; }
+html.mac-x.mac-x.mac-x .idx-filter .ico { top: 7px; }
 html.mac-x.mac-x.mac-x input:focus, html.mac-x.mac-x.mac-x select:focus, html.mac-x.mac-x.mac-x textarea:focus {
   outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
 }
@@ -7481,6 +7497,8 @@ function macXSetup() {
   // groups are always open on the Mac, like a source list
   document.querySelectorAll('#idxList .idx-group.collapsed, #idxList .idx-rest.collapsed').forEach((g) => g.classList.remove('collapsed'));
   if (cfg) buildIndex({ keepView: true });
+  // the new card was made after the open setting was chosen: route again so it is hidden unless it is the one open
+  route({ keepView: true });
   macXTitle();
 }
 
