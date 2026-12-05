@@ -88,12 +88,20 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: macos-arm64
+          workspaces: |
+            . -> target
+            apps/hyperdeck-desktop -> target
 
       - name: Run workspace tests
         run: cargo test --workspace --locked
 
       - name: Build release binary
         run: cargo build --release --locked --target aarch64-apple-darwin
+
+      - name: Test and build the Settings window
+        run: |
+          cargo test --locked --manifest-path apps/hyperdeck-desktop/Cargo.toml
+          cargo build --release --locked --target aarch64-apple-darwin --manifest-path apps/hyperdeck-desktop/Cargo.toml
 
       - name: Build MediaRemoteAdapter framework
         run: bash scripts/build-mediaremote-adapter.sh target/mediaremote
@@ -106,6 +114,7 @@ jobs:
           STAGE="$RUNNER_TEMP/stage-macos-arm64"
           mkdir -p "$STAGE/mediaremote"
           cp "target/aarch64-apple-darwin/release/hyperdeck" "$STAGE/"
+          install -m 755 apps/hyperdeck-desktop/target/aarch64-apple-darwin/release/hyperdeck-settings "$STAGE/"
           cp -a target/mediaremote/MediaRemoteAdapter.framework "$STAGE/mediaremote/"
           install -m 755 target/mediaremote/mediaremote-adapter.pl "$STAGE/mediaremote/"
           chmod +x "$STAGE/hyperdeck"
@@ -178,6 +187,7 @@ jobs:
             --mediaremote "$STAGE/mediaremote" \
             --version "$BUNDLE_VERSION" \
             --out "$RUNNER_TEMP/app" \
+            --settings-bin "$STAGE/hyperdeck-settings" \
             --sign "$SIGN_ID" ${KC_ARGS[@]+"${KC_ARGS[@]}"}
           codesign -dvv "$RUNNER_TEMP/app/HyperDeck.app" 2>&1 | grep -E "Identifier|Authority|TeamIdentifier|Signature" || true
 
@@ -247,6 +257,15 @@ jobs:
           # The agent must be the launchd job, not the copy opened above.
           AGENT_PID="$(launchctl print "gui/$(id -u)/com.prabhat.hyperdeck.agent" | awk '/^\tpid = / {print $3; exit}')"
           test -n "$AGENT_PID"
+          # The native Settings window ships inside the app, signed, and the first launch opened it.
+          HELPER="/Applications/HyperDeck.app/Contents/Helpers/HyperDeck Settings.app"
+          codesign --verify --strict --verbose=1 "$HELPER"
+          for _ in $(seq 1 20); do pgrep -f "HyperDeck Settings.app/Contents/MacOS/hyperdeck-settings" >/dev/null && break; sleep 0.5; done
+          pgrep -fl "HyperDeck Settings.app/Contents/MacOS/hyperdeck-settings"
+          # Closing it must leave the agent running.
+          pkill -f "HyperDeck Settings.app/Contents/MacOS/hyperdeck-settings"
+          sleep 1
+          curl -fsS -o /dev/null http://127.0.0.1:8765/api/info
           trap - EXIT
           brew uninstall --cask hyperdeck/ci/hyperdeck
           test ! -e /Applications/HyperDeck.app

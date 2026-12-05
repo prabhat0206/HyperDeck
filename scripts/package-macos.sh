@@ -6,8 +6,10 @@
 #
 #   scripts/package-macos.sh --bin target/release/hyperdeck --mediaremote target/mediaremote \
 #       --version 0.10.5 --out dist [--icon assets/hyperdeck-icon.png] [--sign "HyperDeck Code Signing"]
-#       [--keychain path/to/signing.keychain-db]
+#       [--keychain path/to/signing.keychain-db] [--settings-bin path/to/hyperdeck-settings]
 #
+# --settings-bin bundles the native Settings window (apps/hyperdeck-desktop) as
+# Contents/Helpers/HyperDeck Settings.app; without it Settings opens in the browser.
 # --sign takes a code-signing identity (name or SHA-1); "-" or no identity means ad-hoc signing.
 # No hardened runtime: it is only required for notarization, which these builds do not use.
 set -euo pipefail
@@ -25,8 +27,10 @@ ICON_PNG="$ROOT/crates/hyperdeck-server/assets/hyperdeck-icon.png"
 ICO="$ROOT/crates/hyperdeck-server/assets/hyperdeck.ico"
 SIGN_ID="-"
 KEYCHAIN=""
+SETTINGS_BIN=""
+SETTINGS_BUNDLE_ID="com.prabhat.hyperdeck.settings"
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --bin) BIN="$2"; shift 2 ;;
@@ -36,6 +40,7 @@ while [ $# -gt 0 ]; do
     --icon) ICON_PNG="$2"; shift 2 ;;
     --sign) SIGN_ID="${2:--}"; shift 2 ;;
     --keychain) KEYCHAIN="$2"; shift 2 ;;
+    --settings-bin) SETTINGS_BIN="$2"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "error: unknown option $1" >&2; usage ;;
   esac
@@ -46,6 +51,7 @@ done
   || { echo "error: --mediaremote must contain MediaRemoteAdapter.framework and mediaremote-adapter.pl" >&2; exit 1; }
 [ -n "$VERSION" ] || { echo "error: --version is required" >&2; exit 1; }
 [ -n "$OUT" ] || { echo "error: --out is required" >&2; exit 1; }
+[ -z "$SETTINGS_BIN" ] || [ -x "$SETTINGS_BIN" ] || { echo "error: --settings-bin must point to the compiled hyperdeck-settings binary" >&2; exit 1; }
 
 mkdir -p "$OUT"
 APP="$OUT/HyperDeck.app"
@@ -138,6 +144,40 @@ with open(agent_path, "wb") as f:
     plistlib.dump(agent, f, sort_keys=False)
 PY
 
+# Native Settings window helper: a regular app (Dock icon while its window is open) that quits when
+# the window closes, while the agent above stays an LSUIElement with only its menu bar icon.
+HELPER="$APP/Contents/Helpers/HyperDeck Settings.app"
+if [ -n "$SETTINGS_BIN" ]; then
+  mkdir -p "$HELPER/Contents/MacOS" "$HELPER/Contents/Resources"
+  install -m 755 "$SETTINGS_BIN" "$HELPER/Contents/MacOS/hyperdeck-settings"
+  [ -f "$APP/Contents/Resources/HyperDeck.icns" ] && cp "$APP/Contents/Resources/HyperDeck.icns" "$HELPER/Contents/Resources/HyperDeck.icns"
+  python3 - "$HELPER/Contents/Info.plist" "$SETTINGS_BUNDLE_ID" "$VERSION" <<'PY'
+import plistlib, sys
+
+info_path, bundle_id, version = sys.argv[1:4]
+info = {
+    "CFBundleDevelopmentRegion": "en",
+    "CFBundleExecutable": "hyperdeck-settings",
+    "CFBundleIdentifier": bundle_id,
+    # Shown in the Dock and the menu bar while the window is open.
+    "CFBundleName": "HyperDeck",
+    "CFBundleDisplayName": "HyperDeck",
+    "CFBundleIconFile": "HyperDeck",
+    "CFBundleInfoDictionaryVersion": "6.0",
+    "CFBundlePackageType": "APPL",
+    "CFBundleShortVersionString": version,
+    "CFBundleVersion": version,
+    "LSMinimumSystemVersion": "13.0",
+    "LSMultipleInstancesProhibited": True,
+    "NSHighResolutionCapable": True,
+    # The window only talks to the local agent over plain HTTP on 127.0.0.1.
+    "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+}
+with open(info_path, "wb") as f:
+    plistlib.dump(info, f, sort_keys=False)
+PY
+fi
+
 # Sign inside out (nested code first, the bundle last); --deep is deprecated for signing.
 sign() {
   local args=(--force --timestamp=none --sign "$SIGN_ID")
@@ -145,6 +185,10 @@ sign() {
   codesign "${args[@]}" "$@"
 }
 sign "$APP/Contents/Frameworks/MediaRemoteAdapter.framework"
+if [ -n "$SETTINGS_BIN" ]; then
+  sign -i "$SETTINGS_BUNDLE_ID" "$HELPER/Contents/MacOS/hyperdeck-settings"
+  sign "$HELPER"
+fi
 sign -i "$BUNDLE_ID" "$APP/Contents/MacOS/hyperdeck"
 sign "$APP"
 codesign --verify --strict --verbose=1 "$APP"

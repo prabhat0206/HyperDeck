@@ -25,6 +25,8 @@ pub mod privacy;
 #[cfg(target_os = "macos")]
 pub mod processes;
 #[cfg(target_os = "macos")]
+pub mod settings_window;
+#[cfg(target_os = "macos")]
 pub mod shortcuts;
 #[cfg(target_os = "macos")]
 pub mod smc;

@@ -46,9 +46,13 @@ extern "C" fn on_menu_click(tag: c_int, raw: *mut c_void) {
     let ctx = unsafe { &*(raw as *const MenuCtx) };
     match tag {
         1 => {
-            let _ = std::process::Command::new("/usr/bin/open")
-                .arg(&ctx.settings_url)
-                .spawn();
+            // The native Settings window when bundled (it quits on close; this agent keeps running).
+            match crate::settings_window::port_of(&ctx.settings_url) {
+                Some(port) => crate::settings_window::open(port),
+                None => {
+                    let _ = std::process::Command::new("/usr/bin/open").arg(&ctx.settings_url).spawn();
+                }
+            }
         }
         2 => (ctx.on_restart)(),
         3 => {
