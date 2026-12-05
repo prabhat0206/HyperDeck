@@ -25,7 +25,17 @@ use crate::app_state::{AppState, ListenerKind, ListenerMeta};
 use crate::assets;
 
 pub async fn get_root() -> Response {
-    assets::settings_html()
+    assets::settings_html(&settings_boot())
+}
+
+/// What the Settings page needs before its first paint: the system (it picks the layout) and, on macOS, the
+/// appearance and accent (the theme). The same values /api/info reports.
+fn settings_boot() -> Value {
+    #[cfg(target_os = "macos")]
+    let macos_theme = serde_json::to_value(hyperdeck_macos::theme::read_macos_theme()).unwrap_or(Value::Null);
+    #[cfg(not(target_os = "macos"))]
+    let macos_theme = Value::Null;
+    serde_json::json!({ "os": AppPaths::os_name(), "macosTheme": macos_theme })
 }
 
 pub async fn get_favicon() -> Response {

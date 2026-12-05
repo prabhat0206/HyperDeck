@@ -1542,6 +1542,11 @@ async fn settings_html_and_macos_theme_api_info() {
     assert_eq!(root.status(), StatusCode::OK);
     let html = root.text().await.unwrap();
     assert!(html.contains("id=\"macThemeCtrl\" hidden"));
+    // the agent writes its system (and on macOS its theme) into the page, ahead of the page's own scripts
+    let boot_at = html.find("window.__HD_BOOT = ").expect("boot data in the page");
+    assert!(boot_at < html.find("<style>").unwrap());
+    #[cfg(target_os = "macos")]
+    assert!(html.contains("window.__HD_BOOT = {\"macosTheme\":{"), "{}", &html[boot_at..boot_at + 200]);
     assert!(html.contains("const isMac = osName === 'macos';"));
     assert!(html.contains("html.mac-ui.mac-glass"));
     assert!(html.contains("id=\"overviewBar\""));

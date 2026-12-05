@@ -7,15 +7,27 @@
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="alternate icon" href="/favicon.ico">
 <script>
-// The agent's system is only known after /api/info, which the page asks for once it has loaded: without this, the
-// macOS window painted the generic layout first and switched a moment later. The last macOS look (classes and accent)
-// is remembered and put back before the first paint; /api/info then confirms or corrects it.
+// The agent writes its system and macOS theme into this page (window.__HD_BOOT, just above). The classes the first
+// paint depends on are set here, before the stylesheet applies, so the window opens in the macOS layout and in the
+// system's appearance; the page's script then applies the full theme from the same data.
 try {
-  const last = JSON.parse(localStorage.getItem('pb-mac-look') || 'null');
-  if (last && last.os === 'macos') {
-    const root = document.documentElement;
-    root.className = last.cls;
-    for (const [k, v] of Object.entries(last.vars || {})) root.style.setProperty(k, v);
+  const boot = window.__HD_BOOT;
+  if (boot && boot.os === 'macos') {
+    const root = document.documentElement, th = boot.macosTheme || {};
+    const pref = localStorage.getItem('pb-mac-appearance') || 'auto';
+    const sysDark = th.appearance ? th.appearance === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    const dark = pref === 'dark' || (pref !== 'light' && sysDark);
+    const solid = localStorage.getItem('pb-mac-material') === 'solid' || !!th.reduceTransparency;
+    const inApp = new URLSearchParams(location.search).get('app') === '1';
+    root.classList.add('mac-ui', 'mac-x', dark ? 'mac-dark' : 'mac-light', solid ? 'mac-solid' : 'mac-glass');
+    if (th.isGraphite) root.classList.add('mac-graphite');
+    if (inApp) root.classList.add('in-app');
+    if (inApp && !solid && dark === sysDark) root.classList.add('mac-app');
+    if (th.accentHex && dark === sysDark) {
+      root.style.setProperty('--mac-accent', th.accentHex);
+      root.style.setProperty('--accent', th.accentHex);
+      if (th.accentInk) root.style.setProperty('--accent-ink', th.accentInk);
+    }
   }
 } catch (_) {}
 </script>
@@ -2337,7 +2349,8 @@ const plain = (text) => String(text == null ? '' : text).replace(EMOJI_RE, '').r
 
 const COLORS = ['#ef4444', '#f97316', '#f59e0b', '#e5b84b', '#84cc16', '#22c55e', '#14b8a6', '#0ea5e9', '#2f80ed', '#6366f1', '#a855f7', '#ec4899', '#d97757', '#64748b', '#9ca3af'];
 const EMOJIS = ['⌨️', '💻', '📁', '📝', '🌐', '🎧', '🎵', '💬', '📧', '📅', '🧮', '⚙️', '✂️', '📊', '🔇', '🔊', '🌙', '🔒', '🚀', '🐙', '🐳', '🧪', '🛠️', '📦', '🎮', '📷', '🎙️', '⭐', '✳️', '🦊'];
-let osName = 'windows';
+// the agent says which system it runs on in the page it serves; the static web demo has no agent and waits for /api/info
+let osName = window.__HD_BOOT?.os || 'windows';
 const PRESETS_LINUX = [
   ['', 'Pick a preset…'],
   ['x-terminal-emulator', 'Terminal'],
@@ -6139,7 +6152,7 @@ const MAC_ACCENT_PALETTE = {
   pink: { dark: '#ff375f', light: '#ff2d55' },
   multicolor: { dark: '#0a84ff', light: '#007aff' },
 };
-let macThemeInfo = null;
+let macThemeInfo = window.__HD_BOOT?.macosTheme || null;
 let macAppPref = 'auto';
 // Shown in the native HyperDeck window rather than a browser tab (it loads this page with ?app=1).
 const IN_APP = new URLSearchParams(location.search).get('app') === '1';
@@ -6419,7 +6432,6 @@ async function loadInfo() {
     const osBefore = osName;
     osName = i.os || 'windows';
     macThemeInfo = osName === 'macos' ? (i.macosTheme || null) : null;
-    try { if (macThemeInfo) localStorage.setItem('pb-mac-theme-info', JSON.stringify(macThemeInfo)); } catch (_) {}
     applyOsUi();
     if (window.PhoneBoxI18n && osName !== osBefore) window.PhoneBoxI18n.applyDom();
     pill.className = 'pill' + (i.connected ? ' on' : '');
@@ -7530,11 +7542,6 @@ function macXSetup() {
     const root = document.documentElement;
     if (root.classList.contains('mac-ui')) macXSetup();
     else root.classList.remove('mac-x');
-    try {
-      const vars = {};
-      for (const k of ['--mac-accent', '--accent', '--accent-ink']) { const v = root.style.getPropertyValue(k); if (v) vars[k] = v; }
-      localStorage.setItem('pb-mac-look', JSON.stringify({ os: osName, cls: root.className, vars }));
-    } catch (_) {}
   };
   const baseBuildIndex = buildIndex;
   buildIndex = function (opts) { baseBuildIndex(opts); macXDecorateIndex(); macXTitle(); };
@@ -7554,16 +7561,9 @@ function macXSetup() {
   };
 }
 
-// the native window only exists on macOS, and the last visit's look says the same in a browser: lay the page out for
-// macOS now instead of after /api/info (which still runs and corrects a wrong guess)
-try {
-  const lastOs = JSON.parse(localStorage.getItem('pb-mac-look') || 'null')?.os;
-  if (IN_APP || lastOs === 'macos') {
-    osName = 'macos';
-    try { macThemeInfo = JSON.parse(localStorage.getItem('pb-mac-theme-info') || 'null'); } catch (_) {}
-    applyOsUi();
-  }
-} catch (_) {}
+// the system the agent wrote into the page is known now: lay the page out for it before the first paint, not after
+// /api/info (the web demo has no agent and keeps waiting for it)
+if (window.__HD_BOOT?.os) applyOsUi();
 
 // ⌘S saves now, ⌘Z / ⇧⌘Z undo and redo a saved change; inside a text field they stay the field's own
 window.addEventListener('keydown', (e) => {
