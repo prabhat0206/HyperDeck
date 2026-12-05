@@ -12,15 +12,28 @@ pub struct Assets;
 static PANEL_FILE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(widgets/|vendor/|avatar/(characters|backgrounds)/[A-Za-z0-9_-]+/)?[A-Za-z0-9_.-]+$").unwrap());
 
-pub fn settings_html() -> Response {
+/// The Settings page with `boot` (the agent's system and, on macOS, its appearance) written into it as
+/// `window.__HD_BOOT`, so the first paint already has the right layout and theme instead of waiting for /api/info.
+pub fn settings_html(boot: &serde_json::Value) -> Response {
     match Assets::get("settings.html") {
         Some(f) => (
-            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-            f.data.into_owned(),
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                // the theme is written into the page: a cached copy would paint yesterday's appearance
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            inject_boot(&String::from_utf8_lossy(&f.data), boot),
         )
             .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// Puts `<script>window.__HD_BOOT = …</script>` first in `<head>`. `<` is escaped so no value can close the script.
+pub fn inject_boot(html: &str, boot: &serde_json::Value) -> String {
+    let json = boot.to_string().replace('<', "\\u003c");
+    let tag = format!("<head>\n<script>window.__HD_BOOT = {json};</script>");
+    html.replacen("<head>", &tag, 1)
 }
 
 pub fn favicon_ico() -> Response {
