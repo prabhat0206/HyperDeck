@@ -1180,6 +1180,7 @@ html.mac-x.mac-x.mac-x #nav a.on .st { color: color-mix(in srgb, var(--accent-in
 html.mac-x.mac-x.mac-x #nav a .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.mac-x.mac-x.mac-x #nav a .st { font-size: 11px; color: var(--muted); }
 html.mac-x.mac-x.mac-x #nav a.idx-off { opacity: .55; }
+html.mac-x .x-drag { position: absolute; top: 0; left: 0; right: 0; height: var(--tb-h); }
 .x-tile {
   flex: none; width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center;
   background: var(--tile, var(--sys-gray)); color: #fff;
@@ -7489,6 +7490,8 @@ function macXSetup() {
   if (tgl) document.body.append(tgl);
   // the same for the sidebar: a fixed column measured against the window, not against the content's layout box
   if (nav) document.body.insertBefore(nav, document.body.firstChild);
+  // the sidebar's title-bar strip (traffic lights, toggle) moves the window too, like the toolbar beside it
+  if (nav && IN_APP && !nav.querySelector('.x-drag')) nav.prepend(h('div', { class: 'x-drag', 'data-tauri-drag-region': '', 'aria-hidden': 'true' }));
   const hdr = $('hdr');
   if (hdr && !$('saveState')) {
     const st = h('span', { id: 'saveState', class: 'idle', role: 'status', 'aria-live': 'polite' });
