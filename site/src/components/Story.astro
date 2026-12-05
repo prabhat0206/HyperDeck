@@ -1,0 +1,250 @@
+---
+// The scroll story: a pinned full-screen stage. Thousands of particles take the shape of each chapter (the phone
+// panel, the Mac and the phone, AI quota rings, live charts, music, a control deck) and spring from one shape to the
+// next as you scroll. The text on the left and the 01 / 06 counter follow the same chapter.
+export interface Chapter { kicker: string; title: string; accent: string; text: string; shape: string }
+interface Props { chapters: Chapter[] }
+const { chapters } = Astro.props;
+---
+<section class="story" style={`--n:${chapters.length}`} aria-label="What HyperDeck is">
+  <div class="stage">
+    <canvas class="field" aria-hidden="true"></canvas>
+    <div class="glow" aria-hidden="true"></div>
+    <div class="copy">
+      {chapters.map((c, i) => (
+        <article class={`ch${i === 0 ? ' on' : ''}`} data-i={i} data-shape={c.shape}>
+          <p class="kicker">{c.kicker}</p>
+          {i === 0
+            ? <h1>{c.title}<br /><span class="accent">{c.accent}</span></h1>
+            : <h2>{c.title}<br /><span class="accent">{c.accent}</span></h2>}
+          <p class="text">{c.text}</p>
+        </article>
+      ))}
+    </div>
+    <div class="progress" aria-hidden="true">
+      <span class="count"><b class="num">01</b> / {String(chapters.length).padStart(2, '0')} · <span class="label">{chapters[0].kicker}</span></span>
+      <span class="bar"><i></i></span>
+    </div>
+    <div class="hint" aria-hidden="true"><span>Scroll</span><i></i></div>
+  </div>
+</section>
+
+<script>
+  type P = { x: number; y: number; vx: number; vy: number; tx: number; ty: number; c: number; s: number; tw: number };
+
+  const story = document.querySelector<HTMLElement>('.story')!;
+  const canvas = story.querySelector<HTMLCanvasElement>('canvas.field')!;
+  const ctx = canvas.getContext('2d')!;
+  const chapters = [...story.querySelectorAll<HTMLElement>('.ch')];
+  const num = story.querySelector<HTMLElement>('.progress .num')!;
+  const label = story.querySelector<HTMLElement>('.progress .label')!;
+  const bar = story.querySelector<HTMLElement>('.progress .bar i')!;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // palette per chapter: [primary, secondary]
+  const PAL: Record<string, [string, string]> = {
+    phone: ['#5ee7ff', '#ffffff'], link: ['#7aa2ff', '#5ee7ff'], ai: ['#c084fc', '#ff8fd8'],
+    stats: ['#34d399', '#5ee7ff'], music: ['#ff6b9a', '#ffb86b'], deck: ['#ffb86b', '#c084fc'],
+  };
+
+  let W = 0, H = 0, DPR = 1, COUNT = 2600;
+  let parts: P[] = [];
+  let shapes: Record<string, { x: number; y: number }[]> = {};
+  let cur = -1, colors: [string, string] = PAL.phone;
+  const mouse = { x: -1e4, y: -1e4 };
+
+  // ---- shapes: drawn on an offscreen canvas, then sampled as points
+  function sample(draw: (g: CanvasRenderingContext2D, w: number, h: number) => void, w: number, h: number) {
+    const off = document.createElement('canvas');
+    off.width = w; off.height = h;
+    const g = off.getContext('2d', { willReadFrequently: true })!;
+    g.fillStyle = g.strokeStyle = '#fff';
+    g.lineCap = g.lineJoin = 'round';
+    draw(g, w, h);
+    const d = g.getImageData(0, 0, w, h).data, pts: { x: number; y: number }[] = [];
+    const step = 3;
+    for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) if (d[(y * w + x) * 4 + 3] > 128) pts.push({ x, y });
+    // exactly COUNT points, spread over the shape
+    const out: { x: number; y: number }[] = [];
+    for (let i = 0; i < COUNT; i++) {
+      const p = pts[Math.floor(Math.random() * pts.length)] || { x: w / 2, y: h / 2 };
+      out.push({ x: p.x + (Math.random() - 0.5) * step, y: p.y + (Math.random() - 0.5) * step });
+    }
+    return out;
+  }
+  const rr = (g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
+
+  function buildShapes(size: number) {
+    const s = size, L = Math.max(2, s / 70); // box size and line width
+    shapes = {
+      // a phone on its side, its panel full of widget tiles
+      phone: sample((g) => {
+        g.lineWidth = L * 1.6; rr(g, s * 0.04, s * 0.27, s * 0.92, s * 0.46, s * 0.07); g.stroke();
+        g.lineWidth = L;
+        rr(g, s * 0.1, s * 0.33, s * 0.4, s * 0.21, s * 0.025); g.stroke();
+        rr(g, s * 0.53, s * 0.33, s * 0.37, s * 0.21, s * 0.025); g.stroke();
+        for (let i = 0; i < 4; i++) { rr(g, s * (0.1 + i * 0.2), s * 0.57, s * 0.18, s * 0.11, s * 0.02); g.stroke(); }
+        g.font = `700 ${s * 0.12}px -apple-system, system-ui, sans-serif`; g.fillText('12:45', s * 0.15, s * 0.49);
+        g.beginPath(); g.arc(s * 0.715, s * 0.435, s * 0.06, 0, Math.PI * 2); g.stroke();
+      }, s, s),
+      // the Mac and the phone, joined
+      link: sample((g) => {
+        g.lineWidth = L * 1.5;
+        rr(g, s * 0.05, s * 0.22, s * 0.56, s * 0.36, s * 0.025); g.stroke();
+        g.beginPath(); g.moveTo(s * 0.0, s * 0.62); g.lineTo(s * 0.66, s * 0.62); g.lineTo(s * 0.62, s * 0.66); g.lineTo(s * 0.04, s * 0.66); g.closePath(); g.stroke();
+        rr(g, s * 0.74, s * 0.42, s * 0.22, s * 0.24, s * 0.03); g.stroke();
+        g.lineWidth = L; g.setLineDash([L * 1.2, L * 2.4]);
+        g.beginPath(); g.moveTo(s * 0.62, s * 0.5); g.bezierCurveTo(s * 0.68, s * 0.5, s * 0.7, s * 0.54, s * 0.74, s * 0.54); g.stroke();
+        g.setLineDash([]);
+        g.font = `800 ${s * 0.15}px -apple-system, system-ui, sans-serif`; g.textAlign = 'center'; g.fillText('H', s * 0.33, s * 0.46);
+      }, s, s),
+      // AI quota rings and a spark
+      ai: sample((g) => {
+        const cx = s * 0.5, cy = s * 0.5;
+        g.lineWidth = L * 2.2;
+        [[0.4, 0.78], [0.3, 0.55], [0.2, 0.9]].forEach(([r, f]) => { g.beginPath(); g.arc(cx, cy, s * r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); g.stroke(); });
+        g.lineWidth = L * 1.6;
+        for (let i = 0; i < 6; i++) { const a = (i * Math.PI) / 3; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * s * 0.09, cy + Math.sin(a) * s * 0.09); g.stroke(); }
+      }, s, s),
+      // live charts: bars and a line
+      stats: sample((g) => {
+        const hs = [0.32, 0.5, 0.38, 0.62, 0.44, 0.7, 0.52, 0.34];
+        hs.forEach((v, i) => { rr(g, s * (0.08 + i * 0.106), s * (0.82 - v), s * 0.07, s * v, s * 0.02); g.fill(); });
+        g.lineWidth = L * 1.6; g.beginPath();
+        for (let x = 0; x <= 1; x += 0.02) { const y = 0.22 + 0.08 * Math.sin(x * 9) + 0.05 * Math.sin(x * 23); x === 0 ? g.moveTo(s * (0.06 + x * 0.88), s * y) : g.lineTo(s * (0.06 + x * 0.88), s * y); }
+        g.stroke();
+      }, s, s),
+      // music: a note over a waveform
+      music: sample((g) => {
+        g.font = `${s * 0.5}px -apple-system, system-ui, sans-serif`; g.textAlign = 'center'; g.fillText('♪', s * 0.5, s * 0.6);
+        g.lineWidth = L * 1.4; g.beginPath();
+        for (let x = 0; x <= 1; x += 0.005) { const y = 0.8 + 0.07 * Math.sin(x * 40) * Math.sin(x * Math.PI); x === 0 ? g.moveTo(s * x, s * y) : g.lineTo(s * x, s * y); }
+        g.stroke();
+      }, s, s),
+      // a control deck of keys
+      deck: sample((g) => {
+        g.lineWidth = L * 1.4;
+        const glyph = ['⌘', '▶', '⏻', '☀', '♫', '⚡'];
+        for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) {
+          const x = s * (0.06 + c * 0.3), y = s * (0.2 + r * 0.32);
+          rr(g, x, y, s * 0.26, s * 0.26, s * 0.05); g.stroke();
+          g.font = `${s * 0.11}px -apple-system, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+          g.fillText(glyph[r * 3 + c], x + s * 0.13, y + s * 0.135);
+        }
+      }, s, s),
+    };
+  }
+
+  function layout() {
+    DPR = Math.min(2, devicePixelRatio || 1);
+    W = canvas.clientWidth; H = canvas.clientHeight;
+    canvas.width = W * DPR; canvas.height = H * DPR;
+    COUNT = W < 700 ? 1600 : 3600;
+    const size = Math.round(Math.min(W < 900 ? W * 0.9 : W * 0.38, H * 0.72, 640));
+    buildShapes(size);
+    // where the shape sits: right half on wide screens, behind the text on narrow ones
+    const ox = W < 900 ? (W - size) / 2 : W * 0.5 + (W * 0.5 - size) * 0.42, oy = W < 900 ? H * 0.1 : (H - size) / 2;
+    for (const k in shapes) shapes[k] = shapes[k].map((p) => ({ x: p.x + ox, y: p.y + oy }));
+    if (parts.length !== COUNT) {
+      parts = Array.from({ length: COUNT }, () => ({ x: Math.random() * W, y: Math.random() * H, vx: 0, vy: 0, tx: 0, ty: 0, c: Math.random(), s: 0.6 + Math.random() * 1.3, tw: Math.random() * 6.28 }));
+    }
+    const k = cur < 0 ? 0 : cur; cur = -1; setChapter(k);
+  }
+
+  function setChapter(i: number) {
+    if (i === cur) return;
+    cur = i;
+    const shape = chapters[i].dataset.shape || 'phone';
+    const pts = shapes[shape];
+    colors = PAL[shape] || PAL.phone;
+    // shuffle which particle goes where, so the morph swirls instead of sliding
+    const order = pts.map((_, j) => j).sort(() => Math.random() - 0.5);
+    parts.forEach((p, j) => { const t = pts[order[j % pts.length]]; p.tx = t.x; p.ty = t.y; if (reduce) { p.x = t.x; p.y = t.y; } });
+    chapters.forEach((c, j) => c.classList.toggle('on', j === i));
+    num.textContent = String(i + 1).padStart(2, '0');
+    label.textContent = chapters[i].querySelector('.kicker')?.textContent || '';
+    story.style.setProperty('--hue-a', colors[0]);
+  }
+
+  function onScroll() {
+    const r = story.getBoundingClientRect();
+    const total = story.offsetHeight - innerHeight;
+    const p = Math.min(1, Math.max(0, -r.top / Math.max(1, total)));
+    bar.style.transform = `scaleX(${p})`;
+    setChapter(Math.min(chapters.length - 1, Math.floor(p * chapters.length * 0.999)));
+    story.classList.toggle('scrolled', p > 0.01);
+  }
+
+  let visible = true, last = performance.now();
+  function frame(now: number) {
+    const dt = Math.min(2, (now - last) / 16.67); last = now;
+    if (visible) {
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      // critically damped-ish spring toward each particle's target, plus a push away from the pointer
+      const k = 0.045 * dt, damp = Math.pow(0.82, dt), t = now / 1000;
+      for (const p of parts) {
+        let ax = (p.tx - p.x) * k, ay = (p.ty - p.y) * k;
+        const dx = p.x - mouse.x, dy = p.y - mouse.y, d2 = dx * dx + dy * dy;
+        if (d2 < 12000) { const f = (1 - d2 / 12000) * 2.2 * dt; const d = Math.sqrt(d2) || 1; ax += (dx / d) * f; ay += (dy / d) * f; }
+        p.vx = (p.vx + ax) * damp; p.vy = (p.vy + ay) * damp;
+        p.x += p.vx * dt + Math.sin(t * 0.8 + p.tw) * 0.08; p.y += p.vy * dt + Math.cos(t * 0.7 + p.tw) * 0.08;
+        const a = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2 + p.tw));
+        ctx.globalAlpha = a;
+        ctx.fillStyle = p.c < 0.62 ? colors[0] : colors[1];
+        ctx.fillRect(p.x, p.y, p.s, p.s);
+      }
+      ctx.globalAlpha = 1;
+    }
+    requestAnimationFrame(frame);
+  }
+
+  new IntersectionObserver((e) => { visible = e[0].isIntersecting; }).observe(story);
+  addEventListener('resize', () => layout());
+  addEventListener('scroll', onScroll, { passive: true });
+  canvas.parentElement!.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; });
+  canvas.parentElement!.addEventListener('pointerleave', () => { mouse.x = mouse.y = -1e4; });
+  layout(); onScroll();
+  requestAnimationFrame(frame);
+</script>
+
+<style>
+  .story { position: relative; height: calc(var(--n) * 100vh); --hue-a: #5ee7ff; }
+  .stage { position: sticky; top: 0; height: 100vh; overflow: hidden; }
+  .field { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .glow {
+    position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(38% 46% at 72% 52%, color-mix(in srgb, var(--hue-a) 16%, transparent), transparent 70%);
+    transition: background 0.9s ease;
+  }
+  .copy { position: absolute; left: max(24px, calc((100vw - 1180px) / 2 + 24px)); top: 50%; transform: translateY(-50%); width: min(560px, 44vw); pointer-events: none; }
+  .ch { position: absolute; top: 50%; left: 0; transform: translateY(calc(-50% + 28px)); opacity: 0; filter: blur(6px);
+    transition: opacity 0.55s ease, transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.55s ease; }
+  .ch.on { opacity: 1; transform: translateY(-50%); filter: blur(0); pointer-events: auto; }
+  .kicker { font-size: 12px; font-weight: 600; letter-spacing: 0.28em; text-transform: uppercase; color: var(--muted); margin: 0 0 18px; }
+  .ch h1, .ch h2 { font-size: clamp(2.6rem, 5.6vw, 4.8rem); line-height: 1.02; letter-spacing: -0.04em; font-weight: 700; margin: 0 0 22px; }
+  .accent { background: linear-gradient(90deg, var(--hue-a), #c084fc); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .text { color: var(--muted); font-size: 1.15rem; line-height: 1.6; margin: 0; max-width: 34ch; }
+  .progress { position: absolute; left: max(24px, calc((100vw - 1180px) / 2 + 24px)); bottom: 36px; display: flex; flex-direction: column; gap: 10px; font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--text); }
+  .progress b { font-weight: 600; }
+  .bar { display: block; width: 190px; height: 2px; background: color-mix(in srgb, var(--text) 18%, transparent); border-radius: 2px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--hue-a); transform-origin: left; transform: scaleX(0); }
+  .hint { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; letter-spacing: 0.24em; text-transform: uppercase; transition: opacity 0.4s ease; }
+  .hint i { width: 1px; height: 34px; background: linear-gradient(var(--muted), transparent); animation: drip 1.8s ease-in-out infinite; }
+  .story.scrolled .hint { opacity: 0; }
+  @keyframes drip { 0% { transform: scaleY(0); transform-origin: top; } 50% { transform: scaleY(1); transform-origin: top; } 51% { transform-origin: bottom; } 100% { transform: scaleY(0); transform-origin: bottom; } }
+
+  @media (max-width: 900px) {
+    .glow { background: radial-gradient(60% 34% at 50% 28%, color-mix(in srgb, var(--hue-a) 16%, transparent), transparent 70%); }
+    .copy { top: auto; bottom: 96px; transform: none; width: auto; right: 24px; }
+    .ch { top: auto; bottom: 0; transform: translateY(28px); }
+    .ch.on { transform: none; }
+    .ch h1, .ch h2 { font-size: clamp(2.1rem, 9vw, 3rem); }
+    .text { font-size: 1rem; }
+    .hint { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ch { transition: opacity 0.3s ease; transform: translateY(-50%); filter: none; }
+    .hint i { animation: none; }
+  }
+</style>
