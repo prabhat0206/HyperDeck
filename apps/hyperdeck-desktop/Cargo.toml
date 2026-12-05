@@ -23,7 +23,8 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# macos-private-api: a transparent webview over the native vibrancy material.
+tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-window-state = "2"
 url = "2"
 

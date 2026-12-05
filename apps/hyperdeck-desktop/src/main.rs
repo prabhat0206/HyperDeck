@@ -15,7 +15,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::utils::config::WindowEffectsConfig;
+use tauri::webview::NewWindowResponse;
+use tauri::window::{Effect, EffectState};
+use tauri::{AppHandle, Manager, RunEvent, TitleBarStyle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 const DEFAULT_PORT: u16 = 8765;
@@ -47,6 +50,13 @@ fn stays_in_window(url: &url::Url, port: u16) -> bool {
         // The startup screen is served from the app's own origin on some platforms.
         "https" | "asset" => url.host_str() == Some("tauri.localhost"),
         _ => false,
+    }
+}
+
+/// Hand a link the window does not show itself to the user's default browser (or mail app).
+fn open_externally(url: &url::Url) {
+    if matches!(url.scheme(), "http" | "https" | "mailto") {
+        let _ = Command::new("/usr/bin/open").arg(url.as_str()).spawn();
     }
 }
 
@@ -167,14 +177,30 @@ fn main() {
                 .inner_size(1200.0, 820.0)
                 .min_inner_size(880.0, 600.0)
                 .center()
+                // Real macOS glass behind the page: the webview is transparent and the window carries
+                // the system's window-background material, which follows Light/Dark and Reduce
+                // Transparency by itself. The Settings page drops its own backdrop to show it
+                // (`html.mac-app`, only when its appearance matches the system's).
+                .transparent(true)
+                .effects(WindowEffectsConfig {
+                    effects: vec![Effect::UnderWindowBackground],
+                    state: Some(EffectState::FollowsWindowActiveState),
+                    radius: None,
+                    color: None,
+                    interactive: false,
+                })
+                .title_bar_style(TitleBarStyle::Transparent)
                 .on_navigation(move |url| {
                     if stays_in_window(url, port) {
                         return true;
                     }
-                    if matches!(url.scheme(), "http" | "https" | "mailto") {
-                        let _ = Command::new("/usr/bin/open").arg(url.as_str()).spawn();
-                    }
+                    open_externally(url);
                     false
+                })
+                // `target="_blank"` links and window.open(): the browser, never a second window.
+                .on_new_window(|url, _features| {
+                    open_externally(&url);
+                    NewWindowResponse::Deny
                 })
                 .build()?;
             connect(window, port);

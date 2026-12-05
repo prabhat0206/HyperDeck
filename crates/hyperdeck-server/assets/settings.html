@@ -704,6 +704,24 @@ html.mac-ui.mac-glass.mac-light body {
   background-attachment: fixed;
 }
 
+/* Inside the HyperDeck window (apps/hyperdeck-desktop, `?app=1`) real macOS glass sits behind a
+   transparent page, so the painted backdrop above gives way to a faint tint plus the accent aura. */
+html.mac-ui.mac-glass.mac-app { background: transparent; }
+html.mac-ui.mac-glass.mac-app.mac-dark body {
+  background:
+    radial-gradient(1100px 680px at 14% -8%, color-mix(in srgb, var(--mac-aura) 14%, transparent), transparent 60%),
+    radial-gradient(880px 580px at 88% 4%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 58%),
+    rgba(10, 12, 18, 0.22);
+  background-attachment: fixed;
+}
+html.mac-ui.mac-glass.mac-app.mac-light body {
+  background:
+    radial-gradient(1050px 640px at 12% -6%, color-mix(in srgb, var(--mac-aura) 10%, transparent), transparent 60%),
+    radial-gradient(840px 580px at 54% 102%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 64%),
+    rgba(255, 255, 255, 0.14);
+  background-attachment: fixed;
+}
+
 html.mac-ui.mac-glass header {
   background: var(--glass-hdr);
   backdrop-filter: blur(36px) saturate(200%);
@@ -5815,6 +5833,8 @@ const MAC_ACCENT_PALETTE = {
 };
 let macThemeInfo = null;
 let macAppPref = 'auto';
+// Shown in the native HyperDeck window rather than a browser tab (it loads this page with ?app=1).
+const IN_APP = new URLSearchParams(location.search).get('app') === '1';
 let macMatPref = 'auto';
 try {
   const a = localStorage.getItem('pb-mac-appearance');
@@ -5836,7 +5856,7 @@ function applyMacTheme() {
   const isMac = osName === 'macos';
   if (ctrl) ctrl.hidden = !isMac;
   if (!isMac) {
-    root.classList.remove('mac-ui', 'mac-dark', 'mac-light', 'mac-glass', 'mac-solid', 'mac-graphite');
+    root.classList.remove('mac-ui', 'mac-dark', 'mac-light', 'mac-glass', 'mac-solid', 'mac-graphite', 'mac-app');
     root.style.removeProperty('--mac-accent');
     root.style.removeProperty('--accent');
     root.style.removeProperty('--accent-ink');
@@ -5862,6 +5882,10 @@ function applyMacTheme() {
   root.classList.toggle('mac-glass', mat === 'glass');
   root.classList.toggle('mac-solid', mat === 'solid');
   root.classList.toggle('mac-graphite', isGraphite);
+  // The window's native glass follows the system appearance; show through it only when the page
+  // matches, otherwise keep the page's own backdrop (e.g. forced Light while macOS is Dark).
+  const sysApp = macThemeInfo ? macThemeInfo.appearance : (sysDark ? 'dark' : 'light');
+  root.classList.toggle('mac-app', IN_APP && mat === 'glass' && sysApp === app);
   root.style.setProperty('--mac-accent', accentHex);
   root.style.setProperty('--accent', accentHex);
   root.style.setProperty('--accent-ink', accentInk);

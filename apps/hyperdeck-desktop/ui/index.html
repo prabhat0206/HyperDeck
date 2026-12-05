@@ -10,10 +10,13 @@
   body {
     display: grid; place-items: center;
     font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-    background: #f5f5f7; color: #1d1d1f;
+    /* Translucent over the window's native glass (opaque enough if Reduce Transparency is on). */
+    background: rgba(245, 245, 247, .45); color: #1d1d1f;
     -webkit-user-select: none; user-select: none; cursor: default;
   }
-  @media (prefers-color-scheme: dark) { body { background: #1c1c1e; color: #f5f5f7; } }
+  @media (prefers-color-scheme: dark) { body { background: rgba(28, 28, 30, .4); color: #f5f5f7; } }
+  @media (prefers-reduced-transparency: reduce) { body { background: #f5f5f7; } }
+  @media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) { body { background: #1c1c1e; } }
   .box { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; max-width: 420px; padding: 24px; }
   img { width: 72px; height: 72px; border-radius: 16px; }
   h1 { font-size: 17px; font-weight: 600; margin: 0; }
