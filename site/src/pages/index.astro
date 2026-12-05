@@ -1,0 +1,163 @@
+---
+import Base from '../layouts/Base.astro';
+import PanelDemo from '../components/PanelDemo.astro';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const features = [
+  { icon: '🤖', color: '#bf5af2', title: 'Your AI agents, at a glance',
+    text: 'Claude Code, Codex, Cursor, OpenClaw, Warp and more: see what each session is doing, approve a tool call from the phone, and watch your quota rings before you hit a limit.' },
+  { icon: '📈', color: '#30d158', title: 'Live system stats',
+    text: 'CPU, GPU, temperatures, memory, network and disks from native Apple Silicon sensors, plus a process list you can act on. Updated every second, under 1% CPU.' },
+  { icon: '🎵', color: '#ff375f', title: 'Now playing and lyrics',
+    text: 'Whatever macOS is playing, plus Spotify and Plex: artwork, seek and volume, synced lyrics, an audio mixer and input and output switching.' },
+  { icon: '⌨️', color: '#ff9f0a', title: 'A control deck',
+    text: 'Buttons for shortcuts, scripts, apps and keystrokes, trackpad gestures, dictation and a soundboard. Rules switch pages for you: the music page when something plays, an on-air sign during calls.' },
+  { icon: '🏠', color: '#40c8e0', title: 'Home and streaming',
+    text: 'Home Assistant, MQTT, OBS scenes and recording, Discord voice, cameras, Steam, Slack, calendars, feeds, stocks and weather, all as widgets.' },
+  { icon: '🗣️', color: '#5e5ce6', title: 'A voice companion',
+    text: 'Talk to OpenClaw hands-free with full-duplex realtime voice and a painted or 3D (VRM) avatar that moves while it thinks and works.' },
+];
+
+const stats = [
+  { n: '~25 MB', l: 'memory for the whole agent' },
+  { n: '<1%', l: 'CPU while streaming to the phone' },
+  { n: '140+', l: 'widgets and 30 page templates' },
+  { n: '0 ¢', l: 'free and open source, MIT' },
+];
+---
+<Base>
+  <section class="hero">
+    <div class="wrap hero-in">
+      <p class="eyebrow">For macOS · Android phone or tablet as the panel</p>
+      <h1>Your spare phone,<br /><span class="grad">a live deck for your Mac.</span></h1>
+      <p class="lead">HyperDeck shows your AI agents, system stats, music and controls on a phone next to your keyboard, and lets you act on them with a tap. A native Rust app that stays out of the way.</p>
+      <div class="cta">
+        <a class="btn primary" href="#install">Install for Mac</a>
+        <a class="btn" href={`${base}/demo/`}>Try the live demo</a>
+        <a class="btn" href="https://github.com/prabhat0206/HyperDeck">View on GitHub</a>
+      </div>
+    </div>
+    <div class="wrap hero-demo">
+      <PanelDemo id="hero-demo" pages={['home', 'work', 'status', 'dashboard']} />
+    </div>
+  </section>
+
+  <section class="wrap stats" aria-label="At a glance">
+    {stats.map((s) => <div class="stat"><b>{s.n}</b><span>{s.l}</span></div>)}
+  </section>
+
+  <section class="wrap" id="features">
+    <p class="eyebrow">What it does</p>
+    <h2>Everything you glance at, off your main screen.</h2>
+    <div class="grid">
+      {features.map((f) => (
+        <article class="card">
+          <span class="tile" style={`--tile:${f.color}`} aria-hidden="true">{f.icon}</span>
+          <h3>{f.title}</h3>
+          <p>{f.text}</p>
+        </article>
+      ))}
+    </div>
+  </section>
+
+  <section class="wrap how">
+    <p class="eyebrow">How it works</p>
+    <h2>A small agent on the Mac. A panel on the phone.</h2>
+    <ol class="steps">
+      <li><b>Install the agent.</b> HyperDeck runs in the menu bar and starts at login. A native Settings window lays out your pages with a widget gallery and a live preview.</li>
+      <li><b>Connect the phone.</b> Over USB with ADB, or pair over Wi-Fi with a QR code. Traffic is local: TLS with a pinned certificate, nothing goes through a cloud.</li>
+      <li><b>Glance and tap.</b> Swipe between pages, approve an agent's request, skip a track or run a shortcut. Rules can switch pages on their own.</li>
+    </ol>
+  </section>
+
+  <section class="wrap" id="install">
+    <p class="eyebrow">Install</p>
+    <h2>Up and running in a minute.</h2>
+    <p class="lead">Apple Silicon Mac with macOS 13 Ventura or newer, and an Android phone or tablet.</p>
+    <div class="install">
+      <div class="card">
+        <h3>Homebrew <small>recommended</small></h3>
+        <pre><code>brew install --cask prabhat0206/tap/hyperdeck
+open -a HyperDeck</code></pre>
+        <p>Updates with <code>brew upgrade</code>. The first launch starts the agent and opens Settings.</p>
+      </div>
+      <div class="card">
+        <h3>One-line installer</h3>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/prabhat0206/HyperDeck/main/scripts/install.sh | bash</code></pre>
+        <p>Downloads the latest release and checks it against its SHA-256 checksums.</p>
+      </div>
+      <div class="card">
+        <h3>DMG and phone app</h3>
+        <p>Download the DMG for the Mac and the APK for the phone from the <a href="https://github.com/prabhat0206/HyperDeck/releases">Releases page</a>, or follow releases with <a href="https://github.com/ImranR98/Obtainium">Obtainium</a>. Settings also shows a QR code that installs the phone app.</p>
+        <p class="fine">HyperDeck isn't notarized (that needs a paid Apple account). The first time you open the DMG version, choose <b>Open Anyway</b> in System Settings › Privacy &amp; Security.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap oss">
+    <div class="card">
+      <h2>Open source, built in the open.</h2>
+      <p>HyperDeck is a native Rust rewrite of the PhoneBox desktop agent: wire-compatible with its Android app, with macOS sensors, audio and windows read through native APIs instead of subprocesses. See what has shipped and what is next.</p>
+      <div class="cta">
+        <a class="btn" href="https://github.com/prabhat0206/HyperDeck/blob/main/ROADMAP.md">Roadmap</a>
+        <a class="btn" href="https://github.com/prabhat0206/HyperDeck/blob/main/ACHIEVEMENTS.md">What's shipped</a>
+        <a class="btn" href="https://github.com/prabhat0206/HyperDeck/blob/main/CONTRIBUTING.md">Contribute</a>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<style>
+  section { margin-top: 112px; }
+  h2 { font-size: clamp(1.9rem, 4vw, 2.8rem); max-width: 22ch; margin-bottom: 40px; }
+
+  .hero { margin-top: 0; padding-top: 88px; position: relative; overflow: hidden; }
+  .hero::before {
+    content: ""; position: absolute; inset: -20% -10% auto; height: 720px; z-index: -1; pointer-events: none;
+    background: radial-gradient(40% 50% at 30% 30%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 70%),
+                radial-gradient(35% 45% at 75% 35%, color-mix(in srgb, var(--accent-2) 26%, transparent), transparent 70%);
+    filter: blur(20px);
+  }
+  .hero-in { text-align: center; display: flex; flex-direction: column; align-items: center; }
+  .hero h1 { font-size: clamp(2.6rem, 7vw, 5rem); letter-spacing: -0.035em; line-height: 1.02; margin-bottom: 22px; }
+  .grad { background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero .lead { margin: 0 auto 32px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  .hero-demo { margin-top: 64px; max-width: 980px; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; margin-top: 88px; }
+  .stat { background: var(--bg); padding: 26px 22px; display: flex; flex-direction: column; gap: 4px; }
+  .stat b { font-size: 2rem; letter-spacing: -0.03em; }
+  .stat span { color: var(--muted); font-size: 14px; }
+  @media (max-width: 760px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 26px; }
+  .card h3 { font-size: 1.15rem; margin: 16px 0 8px; letter-spacing: -0.01em; }
+  .card p { color: var(--muted); margin: 0; font-size: 15px; }
+  .tile { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 11px; font-size: 22px;
+    background: color-mix(in srgb, var(--tile) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tile) 40%, transparent); }
+
+  .steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .steps li { counter-increment: s; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 26px; color: var(--muted); font-size: 15px; }
+  .steps li::before { content: counter(s); display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; margin-bottom: 14px; }
+  .steps b { color: var(--text); display: block; margin-bottom: 6px; font-size: 1.05rem; }
+  @media (max-width: 800px) { .steps { grid-template-columns: 1fr; } }
+
+  #install h2 { margin-bottom: 12px; }
+  #install .lead { margin: 0 0 32px; }
+  .install { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  @media (max-width: 900px) { .install { grid-template-columns: 1fr; } }
+  .install h3 { margin-top: 0; }
+  .install small { font-size: 12px; font-weight: 600; color: var(--ok); margin-left: 6px; }
+  .install pre { background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow-x: auto; font-size: 13px; margin: 0 0 14px; white-space: pre-wrap; word-break: break-all; }
+  .install p + p { margin-top: 12px; }
+  .fine { font-size: 13px !important; }
+  .install code { font-size: 0.92em; }
+
+  .oss .card { padding: 44px; text-align: center; display: flex; flex-direction: column; align-items: center; }
+  .oss h2 { margin: 0 auto 14px; }
+  .oss p { max-width: 64ch; margin: 0 auto 26px; }
+</style>

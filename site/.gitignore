@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.astro/
+# copied from crates/hyperdeck-server/assets by scripts/copy-panel.mjs
+public/demo/panel/
+public/demo/templates.json
+public/brand/

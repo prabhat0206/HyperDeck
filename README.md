@@ -9,6 +9,8 @@
 </p>
 
 <p align="center">
+  <a href="https://prabhat0206.github.io/HyperDeck/"><b>Website</b></a> ·
+  <a href="https://prabhat0206.github.io/HyperDeck/demo/"><b>Live demo</b></a> ·
   <a href="#install"><b>Install</b></a> ·
   <a href="ROADMAP.md"><b>Roadmap</b></a> ·
   <a href="ACHIEVEMENTS.md"><b>What's shipped</b></a> ·

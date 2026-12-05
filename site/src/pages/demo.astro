@@ -1,0 +1,24 @@
+---
+import Base from '../layouts/Base.astro';
+import PanelDemo from '../components/PanelDemo.astro';
+---
+<Base title="Live demo — HyperDeck" description="Try the HyperDeck phone panel in your browser: AI sessions, quotas, system stats, media and more, with sample data.">
+  <section class="wrap demo">
+    <p class="eyebrow">Live demo</p>
+    <h1>Try the panel</h1>
+    <p class="lead">This is the same panel that runs on your phone, with sample data in place of your Mac. Pick a page below; on a real phone you swipe between them.</p>
+    <PanelDemo pages={['home', 'work', 'status', 'ai', 'dashboard', 'system', 'ambient', 'focus', 'markets', 'nightstand']} />
+    <div class="after">
+      <p>Widgets that act on your computer (shortcuts, Discord, OBS, photos, cameras) need the app; here they show their empty state.</p>
+      <a class="btn primary" href={`${import.meta.env.BASE_URL.replace(/\/$/, '')}/#install`}>Install HyperDeck</a>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .demo { padding-top: 64px; }
+  .demo h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); margin-bottom: 14px; }
+  .demo .lead { margin: 0 0 40px; }
+  .after { margin-top: 40px; text-align: center; color: var(--muted); }
+  .after p { margin: 0 0 18px; }
+</style>

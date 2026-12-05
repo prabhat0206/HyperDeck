@@ -1,0 +1,54 @@
+name: Website
+
+# Builds site/ (Astro) and publishes it to GitHub Pages. The live demo copies the real phone panel from
+# crates/hyperdeck-server/assets, so a change there redeploys the site too.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "crates/hyperdeck-server/assets/www/**"
+      - "crates/hyperdeck-server/assets/templates.json"
+      - "crates/hyperdeck-server/assets/hyperdeck-logo.svg"
+      - "crates/hyperdeck-server/assets/hyperdeck-icon.png"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24 # Astro 7 needs Node 22.23.4 or newer
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Build
+        working-directory: site
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
