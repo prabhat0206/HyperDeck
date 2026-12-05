@@ -1,6 +1,6 @@
 # HyperDeck website
 
-The site at https://prabhat0206.github.io/HyperDeck/, built with [Astro](https://astro.build) and deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main` that touches `site/` or the panel assets.
+The site at https://hyperdeck.site/, built with [Astro](https://astro.build) and deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main` that touches `site/` or the panel assets.
 
 - `src/pages/index.astro`: the landing page. `src/pages/demo.astro`: the live demo.
 - `src/components/PanelDemo.astro`: embeds the **real** phone panel in its preview mode. `scripts/copy-panel.mjs` copies it from `crates/hyperdeck-server/assets/www` at build time, so the demo always matches the app.
@@ -9,7 +9,7 @@ The site at https://prabhat0206.github.io/HyperDeck/, built with [Astro](https:/
 ```sh
 cd site
 npm install
-npm run dev      # http://localhost:4321/HyperDeck/
+npm run dev      # http://localhost:4321/HyperDeck/ (the deploy builds with SITE_BASE=/ for hyperdeck.site)
 npm run build    # output in dist/
 ```
 
