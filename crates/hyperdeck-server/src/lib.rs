@@ -2,6 +2,7 @@ pub mod app_state;
 pub mod assets;
 pub mod gate;
 pub mod listeners;
+pub mod mac_look;
 pub mod proxy;
 pub mod routes_avatar;
 pub mod routes_bridge;
@@ -43,6 +44,7 @@ pub fn build_router(state: AppState) -> Router {
                 .delete(routes_core::delete_settings_wallpaper),
         )
         .route("/api/wallpaper", get(routes_core::get_wallpaper))
+        .route("/api/wallpaper/mac", get(routes_core::get_mac_wallpaper))
         .route(
             "/api/settings/avatar/character",
             post(routes_avatar::post_avatar_character).delete(routes_avatar::delete_avatar_character),
