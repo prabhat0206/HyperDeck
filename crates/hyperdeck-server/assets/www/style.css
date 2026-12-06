@@ -26,6 +26,16 @@ body[data-theme="midnight"] { --bg: #060a17; --card: rgba(120, 150, 255, 0.07); 
 body[data-theme="warm"] { --bg: #0e0907; --card: rgba(255, 196, 150, 0.06); --card-hi: rgba(255, 196, 150, 0.1); --line: rgba(255, 196, 150, 0.1); --text: #f6ede5; --muted: #a8968a; --dim: #6f6259; }
 body[data-theme="graphite"] { --bg: #16181c; --card: rgba(255, 255, 255, 0.06); --card-hi: rgba(255, 255, 255, 0.09); --line: rgba(255, 255, 255, 0.1); }
 body[data-theme="graphite"]::before { opacity: .45; }
+/* Light: Settings › Display › Theme "Light", or "Follow Mac" while the Mac is in Light mode. Tokens first; the rules
+   that hard-code white text or dark fills get light overrides at the end of this file. */
+body[data-theme="light"] {
+  --bg: #eef1f6; --card: rgba(255, 255, 255, 0.82); --card-hi: #ffffff; --line: rgba(15, 23, 42, 0.09);
+  --text: #0f172a; --muted: #586274; --dim: #8b94a3;
+  --cpu: #0d9488; --gpu: #4d7c0f; --ram: #7c3aed; --net: #d97706; --up: #2563eb; --ok: #16a34a; --err: #dc2626;
+  color-scheme: light;
+}
+body[data-theme="light"]::before { opacity: .55; }
+body[data-theme="light"] #wallpaper::after { background: rgba(255, 255, 255, var(--wp-dim, .45)); }
 #dots i.on { background: color-mix(in srgb, var(--accent, #fff) 55%, white); }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

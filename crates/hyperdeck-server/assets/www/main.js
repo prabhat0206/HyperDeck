@@ -3213,12 +3213,15 @@ export function tick() {
 // ---------------------------------------------------------------- data from the agent
 // The wallpaper (Settings › Display): one picture behind every page, darkened and optionally blurred so the widgets
 // stay readable. Its revision is in the URL, so an unchanged picture comes from the cache and a new one is fetched.
-let wallpaperRev = null;
+// With Background: Mac desktop (wallpaper.source "mac") the picture is the Mac's own, and its revision comes with
+// every state frame (macLook.wallpaperRev), so a new desktop picture shows within seconds.
+let wallpaperKey = null;
 function applyWallpaper(w = {}) {
-  const rev = cfg.wallpaperRev ?? null;
+  const fromMac = w.source === 'mac';
+  const rev = fromMac ? (macLook?.wallpaperRev ?? null) : (cfg.wallpaperRev ?? null);
   let el = document.getElementById('wallpaper');
   document.body.classList.toggle('has-wallpaper', rev != null);
-  if (rev == null) { el?.remove(); wallpaperRev = null; return; }
+  if (rev == null) { el?.remove(); wallpaperKey = null; return; }
   if (!el) {
     el = document.createElement('div');
     el.id = 'wallpaper';
@@ -3228,26 +3231,97 @@ function applyWallpaper(w = {}) {
   const num = (v, def, max) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(max, Math.max(0, +v)) : def);
   el.style.setProperty('--wp-dim', String(num(w.dim, 45, 90) / 100));
   el.style.setProperty('--wp-blur', `${num(w.blur, 0, 20)}px`);
-  if (rev !== wallpaperRev) {
-    el.style.backgroundImage = `url("${API}/wallpaper?v=${encodeURIComponent(String(rev))}")`;
-    wallpaperRev = rev;
+  const key = `${fromMac ? 'mac' : 'up'}:${rev}`;
+  if (key !== wallpaperKey) {
+    el.style.backgroundImage = `url("${API}/wallpaper${fromMac ? '/mac' : ''}?v=${encodeURIComponent(String(rev))}")`;
+    wallpaperKey = key;
   }
 }
+
+// ---------------------------------------------------------------- the Mac's look and the glass
+// The agent sends the Mac's appearance, accent, Reduce Transparency and desktop picture revision with every state
+// frame (macLook). Settings › Display can follow each: theme "auto" (Light or Dark with the Mac), accentSource "mac",
+// wallpaper.source "mac". A change re-applies only the look, not the whole layout.
+let macLook = null, macLookKey = 'null';
+function noteMacLook(look) {
+  const key = JSON.stringify(look ?? null);
+  if (key === macLookKey) return;
+  macLookKey = key;
+  macLook = look || null;
+  applyLook();
+}
+export const THEMES = ['amoled', 'midnight', 'warm', 'graphite', 'light'];
+function applyLook() {
+  const d = cfg.display || {};
+  const mac = macLook || {};
+  const want = d.theme === 'auto' ? (mac.appearance === 'light' ? 'light' : 'default') : d.theme;
+  const theme = THEMES.includes(want) ? want : 'default';
+  document.body.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme === 'light' ? 'light' : 'dark';
+  const accent = hexToRgb(d.accentSource === 'mac' && mac.accentHex ? mac.accentHex : d.accent);
+  const before = DEFAULT_AMBIENT;
+  DEFAULT_AMBIENT = accent || '45, 212, 191';
+  document.documentElement.style.setProperty('--accent', `rgb(${DEFAULT_AMBIENT})`);
+  document.documentElement.style.setProperty('--accent-rgb', DEFAULT_AMBIENT);
+  artTint = d.artTint !== false;
+  if (before !== DEFAULT_AMBIENT || !artTint) setAmbient(artTint ? currentArtColor : null);
+  // the Mac's Reduce Transparency applies to a panel that follows the Mac: solid cards, no blur
+  const followsMac = d.theme === 'auto' || d.accentSource === 'mac' || d.wallpaper?.source === 'mac';
+  document.body.classList.toggle('reduce-transparency', followsMac && mac.reduceTransparency === true);
+  applyWallpaper(d.wallpaper);
+  applyGlass(d.glass);
+}
+
+// Glass quality (Settings › Display › Glass): "full" draws a live blur behind glass widgets like macOS, "light" the
+// blur-free glass (on a Helio P35 a swipe took 93 ms a frame with blur and 15 ms without). "auto" starts from what the
+// phone is (8 cores and 6 GB or more get full) and watches page swipes: two slow swipes with full glass and it drops
+// to light for good on this phone (until the setting is changed).
+const GLASS_KEY = 'pb-glass-auto';
+let glassMode = null;
+function glassAuto() {
+  const learned = store.get(GLASS_KEY, null);
+  if (learned === 'light') return 'light';
+  const cores = navigator.hardwareConcurrency || 4;
+  const mem = navigator.deviceMemory || 4;
+  return cores >= 8 && mem >= 6 ? 'full' : 'light';
+}
+function applyGlass(setting) {
+  const mode = setting === 'full' || setting === 'light' ? setting : glassAuto();
+  glassMode = { setting: setting || 'auto', mode };
+  document.body.dataset.glass = mode;
+}
+// frame times during page swipes, while auto glass is full
+(() => {
+  let frames = [], last = 0, watching = false, idleTimer = 0, slow = 0;
+  const tickFrame = (t) => {
+    if (!watching) return;
+    if (last) frames.push(t - last);
+    last = t;
+    requestAnimationFrame(tickFrame);
+  };
+  const end = () => {
+    watching = false; last = 0;
+    if (frames.length >= 8 && glassMode?.setting === 'auto' && glassMode.mode === 'full' && document.querySelector('.page.has-glass')) {
+      const sorted = [...frames].sort((a, b) => a - b);
+      const p75 = sorted[Math.floor(sorted.length * 0.75)];
+      if (p75 > 26 && ++slow >= 2) { store.set(GLASS_KEY, 'light'); applyGlass('auto'); }
+    }
+    frames = [];
+  };
+  document.addEventListener('scroll', (e) => {
+    if (e.target?.id !== 'pager') return;
+    if (!watching) { watching = true; frames = []; requestAnimationFrame(tickFrame); }
+    clearTimeout(idleTimer); idleTimer = setTimeout(end, 180);
+  }, { capture: true, passive: true });
+})();
 
 export function applyDisplay() {
   const d = cfg.display || {};
   const langChanged = I18n ? I18n.setLang(d.language || 'auto') : false;
   LOCALE = I18n ? I18n.getLocale() : 'en-GB';
   I18n?.applyDom();
-  // theme and accent apply in the preview and the browser too
-  document.body.dataset.theme = ['amoled', 'midnight', 'warm', 'graphite'].includes(d.theme) ? d.theme : 'default';
-  const accent = hexToRgb(d.accent);
-  const before = DEFAULT_AMBIENT;
-  DEFAULT_AMBIENT = accent || '45, 212, 191';
-  document.documentElement.style.setProperty('--accent', `rgb(${DEFAULT_AMBIENT})`);
-  artTint = d.artTint !== false;
-  if (before !== DEFAULT_AMBIENT || !artTint) setAmbient(artTint ? currentArtColor : null);
-  applyWallpaper(d.wallpaper);
+  // theme, accent, wallpaper and glass apply in the preview and the browser too
+  applyLook();
   if (langChanged) { buildLayout(); renderApproval(); }
   renderRulesBtn();
   if (PREVIEW || !bridge) return;
@@ -3429,6 +3503,7 @@ export function applyState(s, replayGen = null) {
   if (!fresh) return replayGen === evGen;
   const shownMedia = effectiveMedia(s.media); // s.media stays the agent's own reading (see above)
   D.state = s;
+  if ('macLook' in s) noteMacLook(s.macLook);
   media = mediaFrom(media, shownMedia);
   setOnline(true);
   if (s.cfgVersion !== undefined && cfgVersion !== null && s.cfgVersion !== cfgVersion) loadConfig();

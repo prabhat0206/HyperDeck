@@ -71,3 +71,64 @@ body:not(.has-wallpaper) .page.has-glass::before {
   background-image: none;
   box-shadow: none;
 }
+
+/* ---- Glass quality (Settings › Display › Glass; main.js applyGlass sets body[data-glass])
+   full: a live frosted blur behind each glass widget, like macOS. The fill is tinted with the accent (followed from the
+   Mac when Accent is "Follow Mac"), the rim catches light at the top, and the blur saturates what is behind it.
+   light: the blur-free glass above, tinted the same way. */
+body[data-glass="full"] .w.card[data-widget-surface="glass"]:not(.w-shortcuts, .w-processes, .w-quotas, .w-note, .w-image, .w-discord-bar, .bare-html) {
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, .17), rgba(255, 255, 255, .04) 48%, rgba(var(--accent-rgb, 45, 212, 191), .10));
+  border-color: rgba(255, 255, 255, .3);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .45), inset 0 -1px 0 rgba(255, 255, 255, .08), inset 0 0 0 .5px rgba(255, 255, 255, .06);
+}
+body[data-glass="full"] .w[data-widget-surface="glass"] :is(.key, .proc, .q-card) {
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
+  backdrop-filter: blur(16px) saturate(170%);
+}
+body[data-glass="light"] .w.card[data-widget-surface="glass"]:not(.w-shortcuts, .w-processes, .w-quotas, .w-note, .w-image, .w-discord-bar, .bare-html) {
+  background: linear-gradient(145deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .05) 45%, rgba(var(--accent-rgb, 45, 212, 191), .09));
+}
+/* the mesh behind glass pages takes the accent's hue for its first and largest spot */
+body:not(.has-wallpaper) .page.has-glass::before {
+  background:
+    radial-gradient(45% 55% at 12% 18%, rgba(var(--accent-rgb, 56, 189, 248), .55), transparent 70%),
+    radial-gradient(40% 50% at 88% 22%, rgba(168, 85, 247, .45), transparent 70%),
+    radial-gradient(50% 60% at 70% 95%, rgba(45, 212, 191, .4), transparent 70%),
+    radial-gradient(45% 55% at 20% 90%, rgba(244, 114, 182, .32), transparent 70%),
+    #070a14;
+}
+
+/* ---- Reduce Transparency (the Mac's, for a panel that follows the Mac): solid cards and no blur anywhere */
+body.reduce-transparency .w.card[data-widget-surface="glass"],
+body.reduce-transparency .w[data-widget-surface="glass"] :is(.key, .proc, .q-card) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: color-mix(in srgb, var(--bg) 82%, var(--text)) !important;
+  border-color: var(--line) !important;
+}
+body.reduce-transparency .w.card[data-widget-surface="glass"]::before { display: none; }
+
+/* ---- Light theme glass: frosted white instead of smoked */
+body[data-theme="light"] .w.card[data-widget-surface="glass"]:not(.w-shortcuts, .w-processes, .w-quotas, .w-note, .w-image, .w-discord-bar, .bare-html) {
+  background: linear-gradient(145deg, rgba(255, 255, 255, .72), rgba(255, 255, 255, .5) 50%, rgba(var(--accent-rgb, 45, 212, 191), .10));
+  border-color: rgba(255, 255, 255, .85);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, .14), inset 0 1px 0 rgba(255, 255, 255, .95);
+}
+body[data-theme="light"][data-glass="full"] .w.card[data-widget-surface="glass"]:not(.w-shortcuts, .w-processes, .w-quotas, .w-note, .w-image, .w-discord-bar, .bare-html) {
+  background: linear-gradient(145deg, rgba(255, 255, 255, .58), rgba(255, 255, 255, .32) 50%, rgba(var(--accent-rgb, 45, 212, 191), .10));
+}
+body[data-theme="light"] .w[data-widget-surface="glass"] :is(.proc, .q-card) {
+  background: linear-gradient(145deg, rgba(255, 255, 255, .7), rgba(255, 255, 255, .45));
+  border-color: rgba(255, 255, 255, .9);
+}
+body[data-theme="light"]:not(.has-wallpaper) .page.has-glass::before {
+  background:
+    radial-gradient(45% 55% at 12% 18%, rgba(var(--accent-rgb, 56, 189, 248), .35), transparent 70%),
+    radial-gradient(40% 50% at 88% 22%, rgba(168, 85, 247, .25), transparent 70%),
+    radial-gradient(50% 60% at 70% 95%, rgba(45, 212, 191, .25), transparent 70%),
+    radial-gradient(45% 55% at 20% 90%, rgba(244, 114, 182, .2), transparent 70%),
+    #eef1f7;
+}

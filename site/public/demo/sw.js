@@ -29,6 +29,8 @@ function state() {
   return {
     audio: { canControl: true, muted: false, volume },
     cfgVersion: 'demo', cycles: null, evSeq: 0, events: [], host: 'demo', os: 'macos',
+    // the Mac's look, for pages that follow it (Settings › Display: Follow Mac)
+    macLook: { appearance: self.__macAppearance || 'dark', accentHex: self.__macAccent || '#0a84ff', accentInk: '#ffffff', reduceTransparency: false, wallpaperRev: null, wallpaperProblem: null },
     media: media(), obs: null, phoneMic: null, privacy: null, rules: [], rulesPaused: null, toggles: { mute: false }, update: null,
     ping: { avgMs: 18.4, host: '1.1.1.1', lossPct: 0, ms: Math.round(wave(12, 26, 9)) },
     pc: {
@@ -90,6 +92,10 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin || i < 0) return;
   const path = url.pathname.slice(i + '/agent/api'.length);
   const method = e.request.method;
+  if (path === '/look' && method === 'POST') {
+    // test hook: sets the pretend Mac's look
+    return e.respondWith(e.request.json().then((b) => { self.__macAppearance = b.appearance; self.__macAccent = b.accentHex; return json({ ok: true }); }));
+  }
   if (path === '/state') return e.respondWith(json(state()));
   if (path === '/work') return e.respondWith(json(work()));
   if (path === '/quotas') return e.respondWith(json(quotas()));

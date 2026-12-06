@@ -1710,20 +1710,33 @@ html.mac-x.mac-x.mac-x .insp-empty .hint { font-size: 12px; }
           <div class="field" style="margin:0"><label data-i18n="lang.label">Language</label>
             <select data-bind="display.language" id="displayLangSel"></select></div>
           <div class="field" style="margin:0"><label data-i18n="s.display.theme">Theme</label>
-            <select data-bind="display.theme"><option value="default" data-i18n="s.display.theme.default">Default</option><option value="amoled" data-i18n="s.display.theme.amoled">AMOLED black</option><option value="midnight" data-i18n="s.display.theme.midnight">Midnight blue</option><option value="warm" data-i18n="s.display.theme.warm">Warm</option><option value="graphite" data-i18n="s.display.theme.graphite">Graphite</option></select></div>
-          <div class="field" style="margin:0"><label data-i18n="s.display.accent">Accent colour</label><input type="color" data-bind="display.accent" style="width:56px;height:36px;padding:2px"></div>
+            <select data-bind="display.theme"><option value="auto">Follow Mac (Light or Dark)</option><option value="default" data-i18n="s.display.theme.default">Default</option><option value="light">Light</option><option value="amoled" data-i18n="s.display.theme.amoled">AMOLED black</option><option value="midnight" data-i18n="s.display.theme.midnight">Midnight blue</option><option value="warm" data-i18n="s.display.theme.warm">Warm</option><option value="graphite" data-i18n="s.display.theme.graphite">Graphite</option></select></div>
+          <div class="field" style="margin:0"><label data-i18n="s.display.accent">Accent colour</label>
+            <div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap">
+              <select data-bind="display.accentSource" id="accentSource"><option value="custom">Custom</option><option value="mac">Follow Mac</option></select>
+              <input type="color" data-bind="display.accent" id="accentColor" style="width:56px;height:36px;padding:2px"></div></div>
+          <div class="field" style="margin:0"><label>Glass</label>
+            <select data-bind="display.glass" id="glassQuality"><option value="auto">Auto (blur on fast phones)</option><option value="full">Full blur</option><option value="light">Light (no blur)</option></select></div>
           <label class="check" style="margin-bottom:8px"><input type="checkbox" data-bind="display.artTint"> <span data-i18n="s.display.artTint">Tint the background with the album art</span></label>
         </div>
         <div class="field" style="max-width:640px"><label data-i18n="s.display.wallpaper">Wallpaper</label>
-          <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <select data-bind="display.wallpaper.source" id="wallpaperSource"><option value="upload">A picture you choose</option><option value="mac">This Mac’s desktop picture</option></select>
+            <img id="wallpaperMacPreview" alt="" style="width:96px;height:54px;object-fit:cover;border-radius:6px;border:1px solid var(--line);display:none">
+            <span class="hint" id="wallpaperMacState" style="margin:0"></span>
+          </div>
+          <div class="row" id="wallpaperUploadRow" style="align-items:center;gap:8px;flex-wrap:wrap">
             <img id="wallpaperPreview" alt="" style="width:96px;height:54px;object-fit:cover;border-radius:6px;border:1px solid var(--line);display:none">
             <input type="file" id="wallpaperFile" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" style="display:none">
             <button class="btn sm" type="button" id="wallpaperUpload" data-i18n="s.display.wallpaperUpload">Choose a picture…</button>
             <button class="btn sm" type="button" id="wallpaperRemove" data-i18n="s.k.remove" style="display:none">Remove</button>
+          </div>
+          <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
             <div class="field" style="margin:0;width:110px"><label data-i18n="s.display.wallpaperDim">Darken (%)</label><input type="number" min="0" max="90" data-bind="display.wallpaper.dim" data-type="int"></div>
             <div class="field" style="margin:0;width:110px"><label data-i18n="s.display.wallpaperBlur">Blur (px)</label><input type="number" min="0" max="20" data-bind="display.wallpaper.blur" data-type="int"></div>
           </div>
-          <span class="hint" data-i18n="s.display.wallpaperHint">A JPEG, PNG or WEBP picture (up to 4 MB) behind every page. It is saved at once; Darken and Blur are saved with the other settings.</span></div>
+          <span class="hint" id="wallpaperHint" data-i18n="s.display.wallpaperHint">A JPEG, PNG or WEBP picture (up to 4 MB) behind every page. It is saved at once; Darken and Blur are saved with the other settings.</span>
+          <span class="hint" id="wallpaperMacHint" hidden>The phone shows the same picture as your Mac’s desktop and changes with it within a few seconds. Theme “Follow Mac” and Accent “Follow Mac” follow Light or Dark and the accent colour from System Settings the same way.</span></div>
         <div class="field" style="max-width:420px"><label data-i18n="s.display.orientation">Orientation</label>
           <select data-bind="display.orientation"><option value="landscape" data-i18n="s.display.orientation.landscape">Landscape</option><option value="portrait" data-i18n="s.display.orientation.portrait">Portrait</option><option value="auto" data-i18n="s.display.orientation.auto">Follow the phone</option></select>
           <span class="hint" data-i18n="s.display.orientationHint">You design pages in landscape; in portrait the panel arranges the widgets by itself, top to bottom. Tablets use the same pages, just bigger.</span></div>
@@ -2436,6 +2449,7 @@ function changed() {
   $('revert').disabled = !dirty;
   $('hdr').classList.toggle('is-dirty', dirty);
   $('json').value = JSON.stringify(cfg, null, 2);
+  syncLookControls();
   refreshIndexStatus();
   queuePreview();
 }
@@ -6626,6 +6640,7 @@ async function pollOverview({ forceRules = false } = {}) {
       fetch('/api/work', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]);
     if (st) {
+      noteMacLookInSettings(st.macLook);
       const next = st.rules || [];
       rulesPausedUntil = st.rulesPaused || null;
       const pauseLbl = rulesPausedUntil ? t('s.r.resumeRules') : t('s.rules.pause1h');
@@ -6797,6 +6812,41 @@ async function sendWallpaper(method, body, type) {
   } catch (err) { toast(err.message, true); }
   refreshWallpaper();
 }
+// ---- the panel's look: what follows the Mac, and the Mac desktop picture's state (from /api/state's macLook)
+var macLookSeen = null; // var: changed() can run before this line during startup
+function syncLookControls() {
+  const d = cfg?.display || {};
+  const fromMac = d.wallpaper?.source === 'mac';
+  if ($('accentColor')) $('accentColor').disabled = d.accentSource === 'mac';
+  if ($('wallpaperUploadRow')) $('wallpaperUploadRow').hidden = fromMac;
+  if ($('wallpaperHint')) $('wallpaperHint').hidden = fromMac;
+  if ($('wallpaperMacHint')) $('wallpaperMacHint').hidden = !fromMac;
+  const img = $('wallpaperMacPreview'), state = $('wallpaperMacState');
+  if (!img || !state) return;
+  const look = macLookSeen;
+  if (!fromMac) { img.style.display = 'none'; state.textContent = ''; return; }
+  if (look?.wallpaperRev) {
+    const url = `/api/wallpaper/mac?v=${encodeURIComponent(look.wallpaperRev)}`;
+    if (img.getAttribute('src') !== url) img.src = url;
+    img.style.display = '';
+    state.textContent = tc('Following your desktop picture');
+  } else {
+    img.style.display = 'none';
+    // nothing yet: the agent reads the picture once the setting is saved (a few seconds)
+    state.textContent = !look?.wallpaperProblem ? tc('Reading your desktop picture…')
+      : look.wallpaperProblem === 'unreadable'
+        ? tc('HyperDeck can’t read this desktop picture. If another app sets your wallpaper, macOS asks whether HyperDeck may access that app’s data: allow it, or pick a picture instead.')
+        : tc('This desktop shows a colour or a rotating folder, so there is no single picture to show.');
+  }
+}
+function noteMacLookInSettings(look) {
+  const key = JSON.stringify(look ?? null);
+  if (key === JSON.stringify(macLookSeen ?? null)) return;
+  macLookSeen = look ?? null;
+  syncLookControls();
+}
+['accentSource', 'wallpaperSource', 'glassQuality'].forEach((id) => $(id)?.addEventListener('change', () => setTimeout(syncLookControls, 0)));
+
 $('wallpaperUpload').onclick = () => $('wallpaperFile').click();
 $('wallpaperFile').onchange = (e) => {
   const f = e.target.files[0];
