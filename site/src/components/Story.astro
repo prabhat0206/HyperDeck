@@ -18,6 +18,7 @@ const { chapters } = Astro.props;
             ? <h1>{c.title}<br /><span class="accent">{c.accent}</span></h1>
             : <h2>{c.title}<br /><span class="accent">{c.accent}</span></h2>}
           <p class="text">{c.text}</p>
+          {i === 0 && <div class="ch-cta"><slot name="cta" /></div>}
         </article>
       ))}
     </div>
@@ -233,6 +234,8 @@ const { chapters } = Astro.props;
   .kicker { font-size: 12px; font-weight: 600; letter-spacing: 0.28em; text-transform: uppercase; color: var(--muted); margin: 0 0 18px; }
   .ch h1, .ch h2 { font-size: clamp(2.6rem, 5.6vw, 4.8rem); line-height: 1.02; letter-spacing: -0.04em; font-weight: 700; margin: 0 0 22px; }
   .accent { background: linear-gradient(90deg, var(--hue-a), #c084fc); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .ch-cta { margin-top: 30px; display: flex; flex-wrap: wrap; gap: 12px; }
+  .ch-cta:empty { display: none; }
   .text { color: var(--muted); font-size: 1.15rem; line-height: 1.6; margin: 0; max-width: 34ch; }
   .progress { position: absolute; left: max(24px, calc((100vw - 1180px) / 2 + 24px)); bottom: 36px; display: flex; flex-direction: column; gap: 10px; font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--text); }
   .progress b { font-weight: 600; }

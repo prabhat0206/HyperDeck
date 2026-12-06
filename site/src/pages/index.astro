@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import Story from '../components/Story.astro';
 import PanelDemo from '../components/PanelDemo.astro';
+import Downloads from '../components/Downloads.astro';
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 const chapters = [
@@ -29,7 +30,12 @@ const bento = [
 ];
 ---
 <Base>
-  <Story chapters={chapters} />
+  <Story chapters={chapters}>
+    <Fragment slot="cta">
+      <a class="btn primary" href={`${base}/download/`}>Download free</a>
+      <a class="btn" href={`${base}/demo/`}>Try the live demo</a>
+    </Fragment>
+  </Story>
 
   <section class="live" id="demo">
     <div class="wrap">
@@ -65,25 +71,18 @@ const bento = [
   </section>
 
   <section class="wrap install" id="install">
-    <p class="kicker reveal">Install</p>
-    <h2 class="big reveal">Up and running<br /><span class="accent">in a minute.</span></h2>
-    <p class="sub reveal">Apple Silicon Mac with macOS 13 or newer, and any Android phone or tablet.</p>
-    <div class="term reveal">
-      <div class="term-bar"><i></i><i></i><i></i><span>Terminal</span><button type="button" class="copy" data-copy="brew install --cask prabhat0206/tap/hyperdeck">Copy</button></div>
-      <pre><code><span class="p">$</span> brew install --cask prabhat0206/tap/hyperdeck
-<span class="p">$</span> open -a HyperDeck</code></pre>
-    </div>
-    <div class="alts reveal">
-      <div><h3>One-line installer</h3><code>curl -fsSL https://raw.githubusercontent.com/prabhat0206/HyperDeck/main/scripts/install.sh | bash</code></div>
-      <div><h3>DMG and phone app</h3><p>From <a href="https://github.com/prabhat0206/HyperDeck/releases">Releases</a>, or follow them with <a href="https://github.com/ImranR98/Obtainium">Obtainium</a>. The DMG isn’t notarized: choose <b>Open Anyway</b> in Privacy &amp; Security the first time.</p></div>
-    </div>
+    <p class="kicker reveal">Download</p>
+    <h2 class="big reveal">Up and running<br /><span class="accent">in five minutes.</span></h2>
+    <p class="sub reveal">One app for your Mac, one for the phone that becomes the panel. Free and open source.</p>
+    <div class="reveal"><Downloads compact /></div>
+    <p class="more reveal"><a href={`${base}/download/#setup`}>Step-by-step setup</a> · <a href={`${base}/download/#other`}>Homebrew and the command line</a> · <a href={`${base}/download/#faq`}>Questions</a></p>
   </section>
 
   <section class="wrap final">
     <div class="final-in reveal">
       <h2 class="big">Give that phone<br /><span class="accent">a second life.</span></h2>
       <div class="cta">
-        <a class="btn primary" href="#install">Install for Mac</a>
+        <a class="btn primary" href={`${base}/download/`}>Download HyperDeck</a>
         <a class="btn" href={`${base}/demo/`}>Open the full demo</a>
         <a class="btn" href="https://github.com/prabhat0206/HyperDeck">Star on GitHub</a>
       </div>
@@ -134,6 +133,7 @@ const bento = [
   @media (max-width: 760px) { .row { grid-template-columns: repeat(2, 1fr); row-gap: 40px; } }
 
   .install .big { margin-bottom: 18px; }
+  .more { color: var(--muted); font-size: 14px; margin: 26px 0 0; text-align: center; }
   .sub { color: var(--muted); font-size: 1.1rem; margin: 0 0 40px; }
   .term { border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #0d0d12; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35); max-width: 760px; }
   .term-bar { display: flex; align-items: center; gap: 7px; padding: 12px 14px; background: #17171d; color: #8e8e93; font-size: 12px; }

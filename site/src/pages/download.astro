@@ -1,0 +1,157 @@
+---
+import Base from '../layouts/Base.astro';
+import Downloads from '../components/Downloads.astro';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const steps = [
+  { n: '1', title: 'Install HyperDeck on your Mac', body: [
+    'Open the DMG and drag HyperDeck into Applications.',
+    'Open it. The first time, macOS says it can’t check the app: open System Settings › Privacy & Security, scroll down and choose Open Anyway (once per version).',
+    'HyperDeck starts in the menu bar, starts at login, and opens its Settings window with a short setup.',
+  ] },
+  { n: '2', title: 'Install the phone app', body: [
+    'On the phone, download the APK from this page, or scan the QR code that the setup shows.',
+    'Android asks to allow installs from your browser: allow it, then tap Install.',
+    'Any Android phone or tablet with Android 7 or newer works. An old one is perfect.',
+  ] },
+  { n: '3', title: 'Connect the phone', body: [
+    'USB: turn on Developer options and USB debugging on the phone, plug it in and accept the prompt. HyperDeck keeps the connection up for you.',
+    'Wi-Fi: choose Pair over Wi-Fi in the setup and scan the code with the phone. The phone and the Mac must be on the same network.',
+  ] },
+  { n: '4', title: 'Pick a starter page', body: [
+    'Choose a ready-made page (home, AI agents, music, focus, dashboard…) and it opens on the phone straight away.',
+    'Change anything later in Settings › Pages: drag widgets, add pages, set rules.',
+  ] },
+];
+
+const faq = [
+  { q: 'Why does macOS say it can’t verify HyperDeck?', a: 'Apple notarization needs a paid developer account, and HyperDeck is a free open-source project. The app is signed with a stable HyperDeck certificate and every release publishes SHA-256 checksums (shown under each download). Choose Open Anyway in Privacy & Security once per version. The command-line installer skips this step.' },
+  { q: 'Which permissions does it ask for, and why?', a: 'Accessibility, to run keyboard shortcuts and trackpad gestures from the phone. Microphone, for dictation and voice. Automation, to control apps such as Music. Each is asked for only when you first use the feature, and you can turn it off in System Settings.' },
+  { q: 'How do I turn on USB debugging?', a: 'On the phone, open Settings › About phone and tap Build number seven times. Then open Settings › System › Developer options and turn on USB debugging. Plug the phone in and allow this computer when asked. Prefer no cable? Use Wi-Fi pairing instead.' },
+  { q: 'Does it work with an iPhone, Windows or Linux?', a: 'Not yet. Today the computer must be an Apple Silicon Mac and the panel an Android phone or tablet. iOS and iPadOS, then Windows and Linux, are on the roadmap.' },
+  { q: 'How do I update?', a: 'Download the new version from this page and replace the app in Applications; your settings stay. With Homebrew, run brew upgrade. The phone app can update itself through Obtainium.' },
+  { q: 'How do I uninstall it?', a: 'Quit HyperDeck from its menu bar icon and move it to the Bin. To also remove the background agent from login first, run /Applications/HyperDeck.app/Contents/MacOS/hyperdeck --unregister-agent. Your settings in ~/Library/Application Support/HyperDeck are kept unless you delete that folder.' },
+  { q: 'Does anything leave my computer?', a: 'No. The phone talks to the Mac directly, over USB or your local network, with TLS and a pinned certificate. There is no account and no cloud service. Widgets that need the internet (weather, feeds, stocks) fetch only what they show.' },
+];
+---
+<Base title="Download HyperDeck — Mac app and Android phone app" description="Download HyperDeck for your Mac and the phone app for Android, then follow four steps to turn a spare phone into a live deck.">
+  <section class="wrap hero">
+    <p class="kicker">Download</p>
+    <h1>Get HyperDeck.<br /><span class="accent">Free, for good.</span></h1>
+    <p class="sub">Two apps: one for your Mac, one for the phone that becomes the panel. Setup takes about five minutes.</p>
+    <Downloads />
+  </section>
+
+  <section class="wrap" id="setup">
+    <p class="kicker">Set up</p>
+    <h2>Four steps, then you’re done.</h2>
+    <ol class="steps">
+      {steps.map((s) => (
+        <li class="step reveal">
+          <span class="num">{s.n}</span>
+          <div>
+            <h3>{s.title}</h3>
+            <ul>{s.body.map((b) => <li>{b}</li>)}</ul>
+          </div>
+        </li>
+      ))}
+    </ol>
+  </section>
+
+  <section class="wrap" id="other">
+    <p class="kicker">Other ways to install</p>
+    <h2>Prefer the command line?</h2>
+    <div class="other">
+      <div class="term reveal">
+        <div class="term-bar"><i></i><i></i><i></i><span>One-line installer</span><button type="button" class="copy" data-target="cmdInstall">Copy</button></div>
+        <pre><code id="cmdInstall">curl -fsSL https://raw.githubusercontent.com/prabhat0206/HyperDeck/main/scripts/install.sh | bash</code></pre>
+        <p class="term-note">Downloads the newest build, checks its SHA-256 and installs it in Applications, with no Gatekeeper prompt. Add <code>-s -- --uninstall</code> after <code>bash</code> to remove it.</p>
+      </div>
+      <div class="term reveal" id="brewBox">
+        <div class="term-bar"><i></i><i></i><i></i><span>Homebrew</span><button type="button" class="copy" data-target="cmdBrew">Copy</button></div>
+        <pre><code id="cmdBrew">brew install --cask prabhat0206/tap/hyperdeck</code></pre>
+        <p class="term-note" id="brewNote">Updates with <code>brew upgrade</code>.</p>
+      </div>
+    </div>
+    <p class="more">Build it yourself: <a href="https://github.com/prabhat0206/HyperDeck#build--run">instructions in the README</a> · all files and checksums on <a href="https://github.com/prabhat0206/HyperDeck/releases">GitHub Releases</a>.</p>
+  </section>
+
+  <section class="wrap" id="faq">
+    <p class="kicker">Questions</p>
+    <h2>Good to know.</h2>
+    <div class="faq">
+      {faq.map((f) => (
+        <details class="reveal"><summary>{f.q}</summary><p>{f.a}</p></details>
+      ))}
+    </div>
+    <p class="more">Something else? <a href="https://github.com/prabhat0206/HyperDeck/issues">Ask on GitHub</a>, or <a href={`${base}/demo/`}>try the live demo</a> first.</p>
+  </section>
+</Base>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('button.copy').forEach((b) => {
+    b.onclick = async () => {
+      const text = document.getElementById(b.dataset.target || '')?.textContent || '';
+      try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1600); } catch (_) {}
+    };
+  });
+  // the commands follow what is actually published: the installer's stable channel needs a release with the zip,
+  // and the Homebrew cask exists only once a release has been tagged
+  document.addEventListener('hd-release', (e: Event) => {
+    const d = (e as CustomEvent).detail || {};
+    if (!d.stableHasZip) {
+      const c = document.getElementById('cmdInstall');
+      if (c) c.textContent = 'curl -fsSL https://raw.githubusercontent.com/prabhat0206/HyperDeck/main/scripts/install.sh | HYPERDECK_CHANNEL=nightly bash';
+    }
+  });
+  fetch('https://raw.githubusercontent.com/prabhat0206/homebrew-tap/main/Casks/hyperdeck.rb', { method: 'HEAD' })
+    .then((r) => { if (!r.ok) throw 0; })
+    .catch(() => {
+      const box = document.getElementById('brewBox');
+      box?.classList.add('soon');
+      const n = document.getElementById('brewNote');
+      if (n) n.textContent = 'Coming with the next stable release. Until then, use the DMG or the one-line installer.';
+    });
+</script>
+
+<style>
+  section { margin-top: 140px; scroll-margin-top: 110px; }
+  .hero { margin-top: 0; padding-top: 150px; }
+  .kicker { font-size: 12px; font-weight: 600; letter-spacing: 0.28em; text-transform: uppercase; color: var(--muted); margin: 0 0 18px; }
+  h1 { font-size: clamp(2.6rem, 6.4vw, 5rem); line-height: 1.02; letter-spacing: -0.045em; margin: 0 0 20px; }
+  h2 { font-size: clamp(2rem, 4.6vw, 3.4rem); letter-spacing: -0.04em; margin: 0 0 44px; }
+  .accent { background: linear-gradient(90deg, #5ee7ff, #c084fc 60%, #ff8fd8); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { color: var(--muted); font-size: 1.15rem; max-width: 56ch; margin: 0 0 44px; }
+
+  .steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .steps { grid-template-columns: 1fr; } }
+  .step { display: flex; gap: 20px; padding: 28px; border-radius: 22px; border: 1px solid var(--line); background: color-mix(in srgb, var(--text) 3%, transparent); }
+  .num { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; font-weight: 700;
+    background: linear-gradient(135deg, #5ee7ff, #c084fc); color: #050507; }
+  .step h3 { margin: 8px 0 12px; font-size: 1.2rem; letter-spacing: -0.02em; }
+  .step ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 15px; display: grid; gap: 8px; }
+
+  .other { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; }
+  @media (max-width: 860px) { .other { grid-template-columns: 1fr; } }
+  .term { border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #0d0d12; }
+  .term-bar { display: flex; align-items: center; gap: 7px; padding: 12px 14px; background: #17171d; color: #8e8e93; font-size: 12px; }
+  .term-bar i { width: 11px; height: 11px; border-radius: 50%; }
+  .term-bar i:nth-child(1) { background: #ff5f57; } .term-bar i:nth-child(2) { background: #febc2e; } .term-bar i:nth-child(3) { background: #28c840; }
+  .term-bar span { margin-left: 8px; flex: 1; }
+  .term-bar .copy { font: inherit; color: #d1d1d6; background: rgba(255, 255, 255, 0.08); border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .term pre { margin: 0; padding: 20px 20px 8px; color: #f5f5f7; font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-all; }
+  .term-note { margin: 0; padding: 4px 20px 20px; color: var(--muted); font-size: 13px; }
+  .term-note code { color: #d1d1d6; }
+  .term.soon pre { opacity: 0.45; }
+  .term.soon .copy { display: none; }
+  .term.soon .term-note { color: #ffb86b; }
+  .more { color: var(--muted); font-size: 14px; margin: 24px 0 0; }
+
+  .faq { display: grid; gap: 10px; max-width: 880px; }
+  .faq details { border-radius: 16px; border: 1px solid var(--line); background: color-mix(in srgb, var(--text) 3%, transparent); padding: 0 22px; }
+  .faq summary { cursor: pointer; list-style: none; padding: 20px 28px 20px 0; font-weight: 600; font-size: 1.05rem; position: relative; }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: "+"; position: absolute; right: 0; top: 16px; font-size: 22px; font-weight: 400; color: var(--muted); transition: transform 0.2s ease; }
+  .faq details[open] summary::after { transform: rotate(45deg); }
+  .faq p { margin: 0 0 20px; color: var(--muted); line-height: 1.65; }
+</style>

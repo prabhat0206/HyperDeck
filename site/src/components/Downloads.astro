@@ -1,0 +1,137 @@
+---
+// Download cards for the Mac app and the phone app, filled in from GitHub Releases in the browser, so the buttons
+// always point at the newest files. The stable release is used when it has the file; otherwise the nightly build
+// (main) is offered and labelled as such. Without JavaScript, or if GitHub can't be reached, the buttons go to the
+// Releases page.
+interface Props { compact?: boolean }
+const { compact = false } = Astro.props;
+const REL = 'https://github.com/prabhat0206/HyperDeck/releases';
+---
+<div class={`dl${compact ? ' compact' : ''}`} data-repo="prabhat0206/HyperDeck">
+  <article class="dl-card" data-kind="mac">
+    <div class="dl-head">
+      <span class="dl-ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M16.37 12.6c-.02-2.4 1.96-3.56 2.05-3.62-1.12-1.64-2.86-1.86-3.48-1.89-1.48-.15-2.89.87-3.64.87-.75 0-1.91-.85-3.14-.83-1.61.02-3.1.94-3.93 2.38-1.68 2.91-.43 7.22 1.2 9.58.8 1.16 1.75 2.45 2.99 2.41 1.2-.05 1.65-.77 3.1-.77s1.86.77 3.13.75c1.29-.02 2.11-1.18 2.9-2.34.92-1.34 1.29-2.64 1.31-2.71-.03-.01-2.51-.96-2.49-3.83ZM13.98 5.55c.66-.8 1.11-1.92.99-3.03-.95.04-2.11.64-2.79 1.44-.61.71-1.15 1.85-1.01 2.94 1.07.08 2.15-.54 2.81-1.35Z"/></svg>
+      </span>
+      <div>
+        <h3>HyperDeck for Mac</h3>
+        <p class="dl-req">Apple Silicon · macOS 13 Ventura or newer</p>
+      </div>
+      <span class="dl-badge" hidden></span>
+    </div>
+    <a class="btn primary dl-main" href={REL}>Download for Mac</a>
+    <p class="dl-meta">Latest release on GitHub</p>
+    <details class="dl-sum" hidden><summary>SHA-256</summary><code></code></details>
+    {!compact && <p class="dl-alt">Also as a <a class="dl-zip" href={REL}>zip</a> · <a href="#other">Homebrew and the command line</a></p>}
+  </article>
+
+  <article class="dl-card" data-kind="apk">
+    <div class="dl-head">
+      <span class="dl-ico android" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M17.6 9.48 19.44 6.3a.38.38 0 0 0-.66-.38l-1.86 3.22a11.45 11.45 0 0 0-9.84 0L5.22 5.92a.38.38 0 1 0-.66.38L6.4 9.48A10.78 10.78 0 0 0 .8 18h22.4a10.78 10.78 0 0 0-5.6-8.52ZM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z"/></svg>
+      </span>
+      <div>
+        <h3>Phone app</h3>
+        <p class="dl-req">Android 7 or newer · phone or tablet</p>
+      </div>
+      <span class="dl-badge" hidden></span>
+    </div>
+    <a class="btn primary dl-main" href={REL}>Download APK</a>
+    <p class="dl-meta">Latest release on GitHub</p>
+    <details class="dl-sum" hidden><summary>SHA-256</summary><code></code></details>
+    {!compact && <p class="dl-alt">Or scan the QR code in HyperDeck’s Settings · <a href="https://github.com/ImranR98/Obtainium">Obtainium</a> for automatic updates</p>}
+  </article>
+</div>
+<p class="dl-device" hidden></p>
+
+<script>
+  type Asset = { name: string; size: number; browser_download_url: string; digest?: string };
+  type Release = { tag_name: string; name: string; published_at: string; html_url: string; prerelease: boolean; assets: Asset[] };
+
+  const fmtSize = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
+  const fmtDate = (s: string) => new Date(s).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
+  async function get(repo: string, path: string): Promise<Release | null> {
+    try {
+      const r = await fetch(`https://api.github.com/repos/${repo}/releases/${path}`, { headers: { Accept: 'application/vnd.github+json' } });
+      return r.ok ? await r.json() : null;
+    } catch { return null; }
+  }
+
+  function fill(card: HTMLElement, rel: Release, asset: Asset, zip?: Asset) {
+    const nightly = rel.tag_name === 'nightly';
+    const main = card.querySelector<HTMLAnchorElement>('.dl-main')!;
+    main.href = asset.browser_download_url;
+    main.setAttribute('download', '');
+    const ver = nightly ? 'Nightly build' : `Version ${rel.tag_name.replace(/^v/, '')}`;
+    card.querySelector('.dl-meta')!.textContent = `${ver} · ${fmtSize(asset.size)} · ${fmtDate(rel.published_at)}`;
+    const badge = card.querySelector<HTMLElement>('.dl-badge')!;
+    badge.hidden = !nightly;
+    badge.textContent = 'Preview';
+    badge.title = 'The newest build from the main branch. The next stable release will replace it.';
+    if (asset.digest?.startsWith('sha256:')) {
+      const sum = card.querySelector<HTMLDetailsElement>('.dl-sum')!;
+      sum.hidden = false;
+      sum.querySelector('code')!.textContent = asset.digest.slice(7);
+    }
+    const z = card.querySelector<HTMLAnchorElement>('.dl-zip');
+    if (z && zip) z.href = zip.browser_download_url;
+  }
+
+  async function start(root: HTMLElement) {
+    const repo = root.dataset.repo!;
+    const [stable, nightly] = await Promise.all([get(repo, 'latest'), get(repo, 'tags/nightly')]);
+    const pick = (re: RegExp) => {
+      for (const rel of [stable, nightly]) { const a = rel?.assets.find((x) => re.test(x.name)); if (rel && a) return { rel, a }; }
+      return null;
+    };
+    const dmg = pick(/macos-arm64\.dmg$/), apk = pick(/\.apk$/);
+    const zip = dmg && dmg.rel.assets.find((x) => /macos-arm64\.zip$/.test(x.name));
+    if (dmg) fill(root.querySelector('[data-kind="mac"]')!, dmg.rel, dmg.a, zip);
+    if (apk) fill(root.querySelector('[data-kind="apk"]')!, apk.rel, apk.a);
+    // tell the rest of the page which build is current (the command-line block uses it)
+    document.dispatchEvent(new CustomEvent('hd-release', { detail: { macTag: dmg?.rel.tag_name, stableHasZip: !!stable?.assets.some((x) => /macos-arm64\.zip$/.test(x.name)) } }));
+  }
+
+  // which device is reading: lead with the app for it
+  function device(root: HTMLElement) {
+    const ua = navigator.userAgent;
+    const note = root.nextElementSibling as HTMLElement | null;
+    const say = (t: string) => { if (note?.classList.contains('dl-device')) { note.hidden = false; note.textContent = t; } };
+    if (/Android/i.test(ua)) { root.classList.add('lead-apk'); say('You’re on Android: install the phone app here, then HyperDeck on your Mac.'); }
+    else if (/iPhone|iPad|iPod/i.test(ua)) say('iPhone and iPad aren’t supported yet (they’re on the roadmap). Use an Android phone or tablet as the panel.');
+    else if (/Windows|Linux|CrOS/i.test(ua) && !/Mac/i.test(ua)) say('HyperDeck runs on Macs for now. Windows and Linux are on the roadmap.');
+  }
+
+  document.querySelectorAll<HTMLElement>('.dl').forEach((root) => { device(root); start(root); });
+</script>
+
+<style>
+  .dl { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .dl.lead-apk { direction: rtl; }
+  .dl.lead-apk > * { direction: ltr; }
+  @media (max-width: 760px) { .dl { grid-template-columns: 1fr; } .dl.lead-apk { display: flex; flex-direction: column-reverse; } }
+  .dl-card { position: relative; border-radius: 24px; padding: 28px; border: 1px solid var(--line); overflow: hidden;
+    background: linear-gradient(165deg, color-mix(in srgb, var(--text) 7%, transparent), color-mix(in srgb, var(--text) 2%, transparent)); }
+  .dl-card::after { content: ""; position: absolute; right: -25%; top: -40%; width: 70%; aspect-ratio: 1; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, color-mix(in srgb, var(--tint, #5ee7ff) 20%, transparent), transparent 65%); }
+  .dl-card[data-kind="apk"] { --tint: #34d399; }
+  .dl-head { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+  .dl-ico { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: #f5f5f7; color: #111; }
+  .dl-ico.android { background: #34d399; color: #04210f; }
+  .dl-head h3 { margin: 0 0 3px; font-size: 1.3rem; letter-spacing: -0.02em; }
+  .dl-req { margin: 0; color: var(--muted); font-size: 13px; }
+  .dl-badge { margin-left: auto; align-self: flex-start; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    color: #ffb86b; background: color-mix(in srgb, #ffb86b 14%, transparent); border: 1px solid color-mix(in srgb, #ffb86b 35%, transparent); padding: 3px 8px; border-radius: 999px; }
+  .dl-main { width: 100%; justify-content: center; height: 52px; font-size: 16px; border-radius: 14px; }
+  .dl-card[data-kind="apk"] .dl-main { background: #34d399; color: #04210f; }
+  .dl-meta { margin: 12px 0 0; color: var(--muted); font-size: 13px; text-align: center; }
+  .dl-sum { margin-top: 10px; font-size: 12px; color: var(--muted); text-align: center; }
+  .dl-sum summary { cursor: pointer; list-style: none; }
+  .dl-sum summary::-webkit-details-marker { display: none; }
+  .dl-sum summary::after { content: " ▾"; }
+  .dl-sum code { display: block; margin-top: 8px; word-break: break-all; font-size: 11.5px; padding: 8px 10px; border-radius: 8px; background: var(--bg-2); border: 1px solid var(--line); user-select: all; }
+  .dl-alt { margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; text-align: center; }
+  .dl-device { margin: 16px 0 0; text-align: center; color: #ffb86b; font-size: 14px; }
+  .compact .dl-card { padding: 22px; }
+</style>
