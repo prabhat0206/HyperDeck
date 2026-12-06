@@ -494,6 +494,7 @@ pub fn build_state_value(state: &AppState, ev_since: Option<i64>) -> Value {
         "os": AppPaths::os_name(),
         "cfgVersion": state.cfg.version_text(),
         "pushVersion": state.push.version(),
+        "macLook": state.mac_look.snapshot(),
         "evSeq": state.push.seq(),
         "events": events,
         "pc": pc,
@@ -853,6 +854,31 @@ pub async fn get_wallpaper(
     let mut resp = Response::new(Body::from(bytes));
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(cc));
+    resp.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    resp
+}
+
+/// The Mac's desktop picture, for the panel's "Mac desktop" background (`?v=` its revision, from the state frame).
+pub async fn get_mac_wallpaper(
+    State(state): State<AppState>,
+    Query(q): Query<WallpaperQuery>,
+) -> Response {
+    let Some((bytes, rev)) = state.mac_look.wallpaper() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let cc = if q.v.as_deref() == Some(rev.as_str()) {
+        "private, max-age=31536000, immutable"
+    } else {
+        "no-store"
+    };
+    let mut resp = Response::new(Body::from(bytes.as_ref().clone()));
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
     resp.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static(cc));
     resp.headers_mut().insert(

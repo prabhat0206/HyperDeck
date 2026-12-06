@@ -824,6 +824,7 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
         phones,
         batteries,
         wallpaper: Arc::new(WallpaperStore::new(paths.config_dir.clone())),
+        mac_look: Arc::new(hyperdeck_server::mac_look::MacLook::default()),
         avatars: Arc::new(AvatarStore::new(paths.config_dir.join("avatars"))),
         icons: Arc::new(ShortcutIconUploads::new(paths.icons_dir())),
         state_signal,
@@ -1011,6 +1012,31 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
             prob
         );
     }
+
+    // The Mac's look (appearance, accent, desktop picture) for a panel that follows it: read every 3 s off the
+    // runtime, and a change goes out with the next state frame. Stops with this agent (a restart starts a new one).
+    let look_state = state.clone();
+    let look_stopped = menu_stopped.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if look_stopped.load(Ordering::Acquire) {
+                break;
+            }
+            let st = look_state.clone();
+            let changed = tokio::task::spawn_blocking(move || {
+                let want_wallpaper = st.cfg.get().display.wallpaper.source == "mac";
+                st.mac_look.refresh(want_wallpaper)
+            })
+            .await
+            .unwrap_or(false);
+            if changed {
+                look_state.state_signal.poke();
+            }
+        }
+    });
 
     // Wait for SIGINT, SIGTERM, or /api/restart shutdown
     let sd_sig = shutdown_notify.clone();

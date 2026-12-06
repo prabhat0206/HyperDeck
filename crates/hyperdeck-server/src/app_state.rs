@@ -184,6 +184,8 @@ pub struct AppState {
     pub phones: Arc<PhoneRegistry>,
     pub batteries: Arc<BatteryTracker>,
     pub wallpaper: Arc<WallpaperStore>,
+    /// the Mac's appearance, accent and desktop picture, for a panel that follows them (`mac_look.rs`)
+    pub mac_look: Arc<crate::mac_look::MacLook>,
     pub avatars: Arc<AvatarStore>,
     pub icons: Arc<ShortcutIconUploads>,
     pub state_signal: StateSignal,

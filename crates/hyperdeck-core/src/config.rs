@@ -1023,6 +1023,8 @@ impl Default for NightConfig {
 pub struct WallpaperConfig {
     pub dim: i32,
     pub blur: i32,
+    /// "upload" (the picture uploaded in Settings) or "mac" (the Mac's desktop picture, followed live)
+    pub source: String,
 }
 
 impl Default for WallpaperConfig {
@@ -1030,6 +1032,7 @@ impl Default for WallpaperConfig {
         Self {
             dim: default_dim(),
             blur: 0,
+            source: "upload".into(),
         }
     }
 }
@@ -1110,8 +1113,13 @@ pub struct DisplayConfig {
     pub standby_grace_sec: i32,
     pub orientation: String,
     pub tablet_rows: bool,
+    /// default | amoled | midnight | warm | graphite | light, or "auto" (Light or Dark with the Mac)
     pub theme: String,
     pub accent: String,
+    /// "custom" (`accent`) or "mac" (the Mac's accent colour, followed live)
+    pub accent_source: String,
+    /// how much glass the Glass surface style uses: "auto" (real blur where the phone keeps up), "full" or "light"
+    pub glass: String,
     pub art_tint: bool,
     pub auto_brightness: bool,
     pub night_when_dark: bool,
@@ -1160,6 +1168,8 @@ impl Default for DisplayConfig {
             tablet_rows: false,
             theme: default_default(),
             accent: default_accent(),
+            accent_source: "custom".into(),
+            glass: "auto".into(),
             art_tint: true,
             auto_brightness: false,
             night_when_dark: false,
@@ -2825,6 +2835,15 @@ pub fn normalize_config(mut c: AgentConfig, stale_ids: Option<&HashSet<String>>)
     c.voice_avatar.normalize();
     c.display.wallpaper.dim = c.display.wallpaper.dim.clamp(0, 90);
     c.display.wallpaper.blur = c.display.wallpaper.blur.clamp(0, 20);
+    if c.display.wallpaper.source != "mac" {
+        c.display.wallpaper.source = "upload".into();
+    }
+    if c.display.accent_source != "mac" {
+        c.display.accent_source = "custom".into();
+    }
+    if !matches!(c.display.glass.as_str(), "auto" | "full" | "light") {
+        c.display.glass = "auto".into();
+    }
     c.display.unreachable_night_delay_min = c.display.unreachable_night_delay_min.clamp(1, 30);
     let lang = c.display.language.trim();
     c.display.language = LANGUAGES
@@ -4163,6 +4182,23 @@ pub fn apply_note_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_look_settings_default_and_fall_back_to_known_values() {
+        let old = normalize_config(parse_config_jsonc(r#"{ "display": { "wallpaper": { "dim": 30 } } }"#).unwrap(), None);
+        assert_eq!(old.display.wallpaper.source, "upload");
+        assert_eq!(old.display.accent_source, "custom");
+        assert_eq!(old.display.glass, "auto");
+        let set = normalize_config(parse_config_jsonc(
+            r#"{ "display": { "wallpaper": { "source": "mac" }, "accentSource": "mac", "glass": "full", "theme": "auto" } }"#).unwrap(), None);
+        assert_eq!(set.display.wallpaper.source, "mac");
+        assert_eq!(set.display.accent_source, "mac");
+        assert_eq!(set.display.glass, "full");
+        assert_eq!(set.display.theme, "auto");
+        let bad = normalize_config(parse_config_jsonc(
+            r#"{ "display": { "wallpaper": { "source": "phone" }, "accentSource": "rainbow", "glass": "max" } }"#).unwrap(), None);
+        assert_eq!((bad.display.wallpaper.source.as_str(), bad.display.accent_source.as_str(), bad.display.glass.as_str()), ("upload", "custom", "auto"));
+    }
 
     #[test]
     fn onboarded_is_true_for_existing_configs_and_false_for_fresh_installs() {

@@ -36,6 +36,8 @@ pub mod sys_ffi;
 pub mod system;
 #[cfg(target_os = "macos")]
 pub mod theme;
+#[cfg(target_os = "macos")]
+pub mod wallpaper;
 
 #[cfg(target_os = "macos")]
 use hyperdeck_core::traits::{
