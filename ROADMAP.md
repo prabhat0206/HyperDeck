@@ -100,7 +100,7 @@ Extend the Phase 1 Tauri v2 project to **iOS / iPadOS** (`tauri ios`) and pair i
 ## Phase 4 — HyperDeck Branding, Distribution & Cross-Platform Parity
 
 > **Status: partly shipped.** See `ACHIEVEMENTS.md` #12–#13.
-> - **Done:** HyperDeck brand assets; signed Android APK; signed macOS zip and DMG; nightly and versioned releases; the Homebrew cask in `prabhat0206/homebrew-tap`; a one-line installer; the LaunchAgent install that survives updates; a native Settings window with macOS glass; first-run setup.
+> - **Done:** HyperDeck brand assets; signed Android APK; signed macOS zip and DMG; nightly and versioned releases; the Homebrew cask pipeline (the cask in `prabhat0206/homebrew-tap` is published with the first tag after it, `v0.10.5`); a one-line installer; the LaunchAgent install that survives updates; a native Settings window with macOS glass; first-run setup.
 > - **Open:**
 >   - **Notarisation** needs an Apple Developer ID; until then the README explains the Gatekeeper step.
 >   - The in-app **self-updater** (`post_update_check` / `post_update_apply`).
@@ -134,5 +134,5 @@ Picked after the install and onboarding work, in this order:
    - Quota forecasts on the quota rings.
 3. **Realtime voice loose ends:** the open items under Phase 2, then verify 3D-avatar lip-sync end to end.
 4. **Meeting mode:** detect Zoom, Meet or Teams and show mute, camera, leave, a timer and the next meeting.
-5. **Public demo site:** the panel in preview mode on GitHub Pages with sample data, linked from the README.
+5. **Public demo site:** ✅ shipped at [hyperdeck.site](https://hyperdeck.site): a scroll-story landing page, the real panel running on sample data, a download page fed by the live releases, and a public roadmap (`site/`, deployed by `.github/workflows/pages.yml`).
 6. **Ecosystem:** a widget SDK with a template repo, page and theme sharing, and a documented `/api/push` for scripts; later, Windows and Linux agents.

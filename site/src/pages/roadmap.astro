@@ -1,0 +1,156 @@
+---
+import Base from '../layouts/Base.astro';
+import { AREAS, ROADMAP, STAGES } from '../data/roadmap';
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const counts = Object.fromEntries(STAGES.map((s) => [s.id, ROADMAP[s.id].length]));
+const total = STAGES.reduce((n, s) => n + counts[s.id], 0);
+---
+<Base title="Roadmap — HyperDeck" description="What has shipped in HyperDeck, what is being built now, and what comes next: AI approvals, meeting mode, iPhone and iPad, Windows and Linux.">
+  <section class="wrap hero">
+    <p class="kicker">Roadmap</p>
+    <h1>Where HyperDeck<br /><span class="accent">is going.</span></h1>
+    <p class="sub">Built in the open. Here’s what you can use today, what’s being built right now, and what comes after.</p>
+
+    <div class="meter" aria-label={`${counts.shipped} of ${total} items shipped`}>
+      {STAGES.map((s) => <span class={`seg ${s.id}`} style={`flex:${counts[s.id]}`}></span>)}
+    </div>
+    <ul class="legend">
+      {STAGES.map((s) => <li class={s.id}><i></i><b>{counts[s.id]}</b> {s.title.toLowerCase()}</li>)}
+    </ul>
+
+    <div class="filters" role="group" aria-label="Filter by area">
+      <button type="button" class="chip on" data-area="">Everything</button>
+      {AREAS.map((a) => <button type="button" class="chip" data-area={a}>{a}</button>)}
+    </div>
+  </section>
+
+  <div class="wrap lanes">
+    <div class="rail" aria-hidden="true"><i></i></div>
+    {STAGES.map((s) => (
+      <section class={`lane ${s.id}`} id={s.id}>
+        <header class="lane-head reveal">
+          <span class="dot" aria-hidden="true"></span>
+          <h2>{s.title}</h2>
+          <span class="count">{counts[s.id]}</span>
+          <p>{s.lead}</p>
+        </header>
+        <div class="cards">
+          {ROADMAP[s.id].map((it, i) => (
+            <article class="card reveal" data-areas={it.areas.join(' ')} style={`--d:${(i % 3) * 60}ms`}>
+              <div class="card-top">
+                <span class="ico" aria-hidden="true">{it.icon}</span>
+                <span class="tags">{it.areas.map((a) => <span>{a}</span>)}</span>
+              </div>
+              <h3>{it.title}</h3>
+              <p>{it.text}</p>
+              {s.id === 'shipped' && <span class="done" aria-label="Shipped">✓ Shipped</span>}
+            </article>
+          ))}
+        </div>
+      </section>
+    ))}
+  </div>
+
+  <section class="wrap ask">
+    <div class="ask-in reveal">
+      <h2>Missing something?</h2>
+      <p>Ideas and bug reports shape what comes next. The detailed engineering plan lives in the repository.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/prabhat0206/HyperDeck/issues/new">Suggest a feature</a>
+        <a class="btn" href="https://github.com/prabhat0206/HyperDeck/blob/main/ROADMAP.md">Engineering roadmap</a>
+        <a class="btn" href="https://github.com/prabhat0206/HyperDeck/blob/main/ACHIEVEMENTS.md">Full changelog</a>
+      </div>
+      <p class="fine">Want what’s shipped already? <a href={`${base}/download/`}>Download HyperDeck</a>.</p>
+    </div>
+  </section>
+</Base>
+
+<script>
+  // filter by area
+  const chips = [...document.querySelectorAll<HTMLButtonElement>('.filters .chip')];
+  const cards = [...document.querySelectorAll<HTMLElement>('.lanes .card')];
+  chips.forEach((c) => c.addEventListener('click', () => {
+    const area = c.dataset.area || '';
+    chips.forEach((x) => x.classList.toggle('on', x === c));
+    cards.forEach((card) => { card.hidden = !!area && !(card.dataset.areas || '').split(' ').includes(area); });
+    document.querySelectorAll<HTMLElement>('.lane').forEach((lane) => {
+      const shown = lane.querySelectorAll('.card:not([hidden])').length;
+      lane.classList.toggle('empty', shown === 0);
+      const n = lane.querySelector('.count'); if (n) n.textContent = String(shown);
+    });
+  }));
+
+  // the rail fills as you read down the roadmap
+  const lanes = document.querySelector<HTMLElement>('.lanes')!;
+  const fill = lanes.querySelector<HTMLElement>('.rail i')!;
+  const onScroll = () => {
+    const r = lanes.getBoundingClientRect();
+    const p = Math.min(1, Math.max(0, (innerHeight * 0.55 - r.top) / r.height));
+    fill.style.transform = `scaleY(${p})`;
+  };
+  addEventListener('scroll', onScroll, { passive: true });
+  addEventListener('resize', onScroll);
+  onScroll();
+</script>
+
+<style>
+  .hero { padding-top: 150px; }
+  .kicker { font-size: 12px; font-weight: 600; letter-spacing: 0.28em; text-transform: uppercase; color: var(--muted); margin: 0 0 18px; }
+  h1 { font-size: clamp(2.6rem, 6.4vw, 5rem); line-height: 1.02; letter-spacing: -0.045em; margin: 0 0 20px; }
+  .accent { background: linear-gradient(90deg, #5ee7ff, #c084fc 60%, #ff8fd8); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { color: var(--muted); font-size: 1.15rem; max-width: 56ch; margin: 0 0 40px; }
+
+  /* stage colours */
+  .shipped { --c: #34d399; } .now { --c: #5ee7ff; } .next { --c: #c084fc; } .later { --c: #8e8e93; }
+
+  .meter { display: flex; gap: 4px; height: 10px; max-width: 720px; border-radius: 999px; overflow: hidden; }
+  .seg { background: var(--c); }
+  .seg.later { background: color-mix(in srgb, var(--c) 55%, transparent); }
+  .legend { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 8px 22px; color: var(--muted); font-size: 14px; }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin-right: 8px; vertical-align: 1px; }
+  .legend b { color: var(--text); }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 40px; }
+  .chip { font: inherit; font-size: 14px; font-weight: 500; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 7px 15px; cursor: pointer; transition: background-color 0.15s ease, transform 0.1s ease-out; }
+  .chip:hover { background: color-mix(in srgb, var(--text) 9%, transparent); }
+  .chip:active { transform: scale(0.97); }
+  .chip.on { background: #f5f5f7; color: #050507; border-color: transparent; }
+
+  .lanes { position: relative; margin-top: 72px; padding-left: 56px; }
+  .rail { position: absolute; left: 35px; top: 14px; bottom: 0; width: 2px; background: var(--line); border-radius: 2px; overflow: hidden; }
+  .rail i { position: absolute; inset: 0; background: linear-gradient(#34d399, #5ee7ff 40%, #c084fc 70%, #8e8e93); transform-origin: top; transform: scaleY(0); }
+  .lane { position: relative; margin-bottom: 88px; scroll-margin-top: 110px; }
+  .lane.empty { display: none; }
+  .lane-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 26px; }
+  .lane-head .dot { position: absolute; left: -27px; top: 12px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); border: 3px solid var(--c); box-shadow: 0 0 0 6px var(--bg); }
+  .now .lane-head .dot { background: var(--c); animation: ping 1.8s ease-out infinite; }
+  @keyframes ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 55%, transparent), 0 0 0 6px var(--bg); } 100% { box-shadow: 0 0 0 14px transparent, 0 0 0 6px var(--bg); } }
+  .lane-head h2 { font-size: clamp(1.8rem, 3.6vw, 2.6rem); letter-spacing: -0.035em; margin: 0; }
+  .lane-head .count { font-size: 13px; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); border-radius: 999px; padding: 2px 10px; }
+  .lane-head p { flex-basis: 100%; margin: 4px 0 0; color: var(--muted); }
+
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 1000px) { .cards { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 640px) { .cards { grid-template-columns: 1fr; } .lanes { padding-left: 34px; } .rail { left: 14px; } .lane-head .dot { left: -27px; } }
+  .card { position: relative; border-radius: 20px; padding: 22px 22px 24px; border: 1px solid var(--line); overflow: hidden;
+    background: linear-gradient(165deg, color-mix(in srgb, var(--c) 7%, transparent), color-mix(in srgb, var(--text) 2%, transparent) 55%);
+    transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.2s ease; }
+  .card:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--c) 40%, transparent); }
+  .card[hidden] { display: none; }
+  .card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .ico { font-size: 26px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }
+  .tags span { font-size: 11px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+  .card h3 { font-size: 1.12rem; letter-spacing: -0.015em; margin: 16px 0 8px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.6; }
+  .done { display: inline-block; margin-top: 14px; font-size: 12px; font-weight: 700; color: var(--c); }
+  .later .card { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
+
+  .ask-in { text-align: center; padding: 72px 24px; border-radius: 32px; border: 1px solid var(--line);
+    background: radial-gradient(60% 90% at 50% 0%, color-mix(in srgb, #c084fc 18%, transparent), transparent 70%), color-mix(in srgb, var(--text) 3%, transparent); }
+  .ask-in h2 { font-size: clamp(2rem, 4.6vw, 3.2rem); letter-spacing: -0.04em; margin: 0 0 12px; }
+  .ask-in p { color: var(--muted); max-width: 54ch; margin: 0 auto 28px; }
+  .ask-in .fine { margin: 24px auto 0; font-size: 14px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  @media (prefers-reduced-motion: reduce) { .now .lane-head .dot { animation: none; } .card { transition: none; } .card:hover { transform: none; } }
+</style>
