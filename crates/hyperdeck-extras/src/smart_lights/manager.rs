@@ -1202,11 +1202,21 @@ impl SmartLightsManager {
                     }
                 }
 
+                let active_beat_sens = {
+                    let g = mgr.inner.lock().unwrap();
+                    g.devices
+                        .values()
+                        .filter(|d| d.connected && d.music_sync_active && d.writer.is_some())
+                        .map(|d| d.config.music_sync.sensitivity)
+                        .max()
+                        .unwrap_or(100)
+                };
                 let (n, rate_hz) = mgr.audio_source.drain_samples(&mut sample_buf);
-                let analysis = dsp.feed_samples(
+                let analysis = dsp.feed_samples_with_sens(
                     &sample_buf[..n],
                     rate_hz,
                     100,
+                    active_beat_sens,
                     DEFAULT_SYNC_TICK_INTERVAL.as_millis() as u64,
                 );
                 let now = Instant::now();

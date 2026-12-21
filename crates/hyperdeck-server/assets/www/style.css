@@ -2872,6 +2872,11 @@ html.beat-2 .w-openclaw-voice[data-avatar="anime"] .oc-char-btn.is-pulsing .oc-c
   cursor: pointer;
   touch-action: manipulation;
 }
+.sml-ms-dot.active {
+  border-color: #fff;
+  transform: scale(1.18);
+  box-shadow: 0 0 6px rgba(255, 255, 255, .45);
+}
 .sml-ms-hint {
   font-size: 10.5px;
   color: #fbbf24;

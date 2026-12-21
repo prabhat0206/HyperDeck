@@ -2,6 +2,8 @@ import { API, PANEL_HEADERS, api, h, haptic, store, t, toast } from '../main.js'
 import { W } from '../registry.js';
 
 const PRESET_SWATCHES = ['#ff2a2a', '#ff7a00', '#ffaa40', '#ffe033', '#22c55e', '#2dd4bf', '#38bdf8', '#6366f1', '#c026d3', '#ffffff'];
+const SINGLE_MUSIC_MODES = new Set(['pulse', 'singleDynamic', 'singleFlash']);
+const isSingleMusicMode = (m) => SINGLE_MUSIC_MODES.has(m);
 const MUSIC_STYLES = [
   ['beatCycle', 's.smart.musicStyleBeatCycle'],
   ['singleDynamic', 's.smart.musicStyleSingleDynamic'],
@@ -93,6 +95,7 @@ W['smart-light'] = {
     let pollEpoch = 0;
     let nextLoadAt = 0;
     let loadingInFlight = false;
+    let pickedColorHex = '';
 
     const dragging = new Set();
     const throttleTimers = new Map();
@@ -113,7 +116,7 @@ W['smart-light'] = {
       const target = (data?.lights || []).find((l) => l.id === lightId);
       if (target && optimistic) {
         Object.assign(target.state, optimistic);
-        syncUi();
+        syncUi(true);
       }
       lastCmdAt = Date.now();
       try {
@@ -123,7 +126,7 @@ W['smart-light'] = {
           const idx = data.lights.findIndex((l) => l.id === updated.id);
           if (idx >= 0) data.lights[idx] = updated;
           lastCmdAt = Date.now();
-          syncUi();
+          syncUi(true);
         }
       } catch (err) {
         if (!gone) toast(err?.message || t('panel.pcNoAnswer'), 'err');
@@ -165,7 +168,7 @@ W['smart-light'] = {
       }
     };
 
-    const syncUi = () => {
+    const syncUi = (fromCmd = false) => {
       const light = currentLight();
       if (!light) return;
       const st = light.state || {};
@@ -190,13 +193,19 @@ W['smart-light'] = {
         ui.compactLbl.textContent = o.title || light.name || t('w.smartLight.title');
       }
 
-      const freshFromCmd = Date.now() - lastCmdAt < 800;
+      const ms = st.musicSync || {};
+      const msActive = !!ms.active;
+      const msSingle = msActive && isSingleMusicMode(ms.config?.mode);
+      const activeSyncHex = msSingle && ms.config?.primaryColor ? ms.config.primaryColor.toLowerCase() : '';
+      const colLow = col.toLowerCase();
+      const freshFromCmd = !fromCmd && (Date.now() - lastCmdAt < 800);
       if (ui.colorIn && !dragging.has('color') && !freshFromCmd && document.activeElement !== ui.colorIn) {
-        ui.colorIn.value = col;
+        ui.colorIn.value = activeSyncHex || col;
       }
       if (ui.swatches) {
+        const matchHex = msActive ? activeSyncHex : (st.activeKind === 'color' ? colLow : '');
         for (const btn of ui.swatches.querySelectorAll('.sml-sw')) {
-          btn.classList.toggle('active', btn.dataset.hex === col && st.activeKind === 'color');
+          btn.classList.toggle('active', !!matchHex && (btn.dataset.hex || '').toLowerCase() === matchHex);
         }
       }
       if (ui.bri && !dragging.has('brightness') && !freshFromCmd) {
@@ -226,8 +235,6 @@ W['smart-light'] = {
       if (ui.dirBtn) {
         ui.dirBtn.textContent = st.reverse ? '⇄' : '→';
       }
-      const ms = st.musicSync || {};
-      const msActive = !!ms.active;
       if (ui.musicBtn) {
         ui.musicBtn.classList.toggle('on', msActive);
         ui.musicBtn.setAttribute('aria-pressed', String(msActive));
@@ -251,6 +258,7 @@ W['smart-light'] = {
           ui.musicPal.replaceChildren(...pal.slice(0, 6).map((hex) => {
             const dotBtn = h('button', 'sml-ms-dot');
             dotBtn.type = 'button';
+            dotBtn.dataset.hex = hex.toLowerCase();
             dotBtn.style.background = hex;
             dotBtn.title = hex;
             dotBtn.disabled = !canControl;
@@ -258,14 +266,23 @@ W['smart-light'] = {
               haptic();
               const cur = currentLight();
               if (!cur) return;
-              const curMode = cur.state?.musicSync?.config?.mode;
-              const singleMode = (curMode === 'pulse' || curMode === 'singleDynamic' || curMode === 'singleFlash')
-                ? curMode
-                : 'singleDynamic';
-              sendCmd(cur.id, { action: 'musicSyncConfig', primaryColor: hex, mode: singleMode });
+              const curMs = cur.state?.musicSync || {};
+              const curMode = curMs.config?.mode;
+              const singleMode = isSingleMusicMode(curMode) ? curMode : 'singleDynamic';
+              pickedColorHex = hex;
+              sendCmd(cur.id, { action: 'musicSyncConfig', primaryColor: hex, mode: singleMode }, {
+                musicSync: {
+                  ...curMs,
+                  config: { ...(curMs.config || {}), primaryColor: hex, mode: singleMode },
+                },
+              });
             });
             return dotBtn;
           }));
+        }
+        const palMatch = msSingle ? activeSyncHex : '';
+        for (const dotBtn of ui.musicPal.querySelectorAll('.sml-ms-dot')) {
+          dotBtn.classList.toggle('active', !!palMatch && dotBtn.dataset.hex === palMatch);
         }
       }
       if (ui.musicHint) {
@@ -388,8 +405,22 @@ W['smart-light'] = {
           b.disabled = !canControl;
           b.addEventListener('click', () => {
             haptic();
+            const cur = currentLight() || light;
+            const ms = cur.state?.musicSync;
+            pickedColorHex = hex;
+            if (ms?.active) {
+              const curMode = ms.config?.mode;
+              const nextMode = isSingleMusicMode(curMode) ? curMode : 'singleDynamic';
+              sendCmd(cur.id, { action: 'musicSyncConfig', primaryColor: hex, mode: nextMode }, {
+                musicSync: {
+                  ...ms,
+                  config: { ...(ms.config || {}), primaryColor: hex, mode: nextMode },
+                },
+              });
+              return;
+            }
             const rgb = hexToRgb(hex);
-            sendCmd(light.id, { action: 'color', ...rgb, w: 255 }, { ...rgb, power: true, activeKind: 'color' });
+            sendCmd(cur.id, { action: 'color', ...rgb, w: 255 }, { ...rgb, power: true, activeKind: 'color' });
           });
           swWrap.append(b);
         }
@@ -397,19 +428,32 @@ W['smart-light'] = {
         colorIn.type = 'color';
         colorIn.disabled = !canControl;
         colorIn.setAttribute('aria-label', t('s.smart.color'));
-        colorIn.addEventListener('pointerdown', () => dragging.add('color'));
+        colorIn.addEventListener('pointerdown', (e) => { dragging.add('color'); e.stopPropagation(); });
         for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) {
           colorIn.addEventListener(ev, () => dragging.delete('color'));
         }
-        colorIn.addEventListener('input', () => {
-          const rgb = hexToRgb(colorIn.value);
-          sendThrottled(light.id, 'color', { action: 'color', ...rgb, w: 255 }, { ...rgb, power: true, activeKind: 'color' }, false);
-        });
-        colorIn.addEventListener('change', () => {
-          dragging.delete('color');
-          const rgb = hexToRgb(colorIn.value);
-          sendThrottled(light.id, 'color', { action: 'color', ...rgb, w: 255 }, { ...rgb, power: true, activeKind: 'color' }, true);
-        });
+        const applyColorInput = (immediate) => {
+          const hex = colorIn.value;
+          const cur = currentLight() || light;
+          const ms = cur.state?.musicSync;
+          pickedColorHex = hex;
+          if (ms?.active) {
+            const curMode = ms.config?.mode;
+            const nextMode = isSingleMusicMode(curMode) ? curMode : 'singleDynamic';
+            sendThrottled(
+              cur.id,
+              'musicColor',
+              { action: 'musicSyncConfig', primaryColor: hex, mode: nextMode },
+              { musicSync: { ...ms, config: { ...(ms.config || {}), primaryColor: hex, mode: nextMode } } },
+              immediate,
+            );
+            return;
+          }
+          const rgb = hexToRgb(hex);
+          sendThrottled(cur.id, 'color', { action: 'color', ...rgb, w: 255 }, { ...rgb, power: true, activeKind: 'color' }, immediate);
+        };
+        colorIn.addEventListener('input', () => applyColorInput(false));
+        colorIn.addEventListener('change', () => { dragging.delete('color'); applyColorInput(true); });
         swWrap.append(colorIn);
         ui.swatches = swWrap;
         ui.colorIn = colorIn;
@@ -541,11 +585,21 @@ W['smart-light'] = {
           const cur = currentLight();
           if (!cur) return;
           const active = !!cur.state?.musicSync?.active;
-          const payload = active ? { action: 'musicSyncStop' } : { action: 'musicSyncStart' };
+          const payload = active
+            ? { action: 'musicSyncStop' }
+            : (pickedColorHex && cur.state?.activeKind === 'color'
+                ? { action: 'musicSyncStart', primaryColor: pickedColorHex }
+                : { action: 'musicSyncStart' });
           sendCmd(cur.id, payload, {
             power: active ? cur.state?.power : true,
             activeKind: active ? 'color' : 'musicSync',
-            musicSync: { ...(cur.state?.musicSync || {}), active: !active },
+            musicSync: {
+              ...(cur.state?.musicSync || {}),
+              active: !active,
+              config: !active && pickedColorHex && cur.state?.activeKind === 'color'
+                ? { ...(cur.state?.musicSync?.config || {}), primaryColor: pickedColorHex }
+                : cur.state?.musicSync?.config,
+            },
           });
         });
         const musicStyleSel = h('select', 'sml-ms-sel', ...MUSIC_STYLES.map(([val, key]) => {

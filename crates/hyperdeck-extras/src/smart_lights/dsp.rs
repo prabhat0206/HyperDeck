@@ -140,6 +140,23 @@ impl AudioDspAnalyzer {
         sensitivity_pct: u8,
         tick_fallback_ms: u64,
     ) -> AudioAnalysisFrame {
+        self.feed_samples_with_sens(
+            samples,
+            sample_rate_hz,
+            sensitivity_pct,
+            sensitivity_pct,
+            tick_fallback_ms,
+        )
+    }
+
+    pub fn feed_samples_with_sens(
+        &mut self,
+        samples: &[f32],
+        sample_rate_hz: u32,
+        level_sensitivity_pct: u8,
+        beat_sensitivity_pct: u8,
+        tick_fallback_ms: u64,
+    ) -> AudioAnalysisFrame {
         let sr = sample_rate_hz.clamp(8_000, 192_000) as f32;
         if samples.is_empty() {
             self.elapsed_ms = self.elapsed_ms.saturating_add(tick_fallback_ms);
@@ -274,7 +291,8 @@ impl AudioDspAnalyzer {
             self.agc_ref = (self.agc_ref * 0.992 + instant_peak * 0.008).max(0.003);
         }
 
-        let sens = (sensitivity_pct.clamp(10, 200) as f32) / 100.0;
+        let sens = (level_sensitivity_pct.clamp(10, 200) as f32) / 100.0;
+        let beat_sens = (beat_sensitivity_pct.clamp(10, 200) as f32) / 100.0;
         let denom = self.agc_ref.max(0.003);
         let compress = |v: f32| -> f32 {
             let scaled = (v / denom) * sens;
@@ -286,6 +304,7 @@ impl AudioDspAnalyzer {
         let mid = compress(mid_raw * 2.1);
         let treble = compress(treble_raw * 3.8);
 
+        let norm_flux = flux / denom;
         let mean_flux = if self.flux_history.is_empty() {
             0.0
         } else {
@@ -304,12 +323,13 @@ impl AudioDspAnalyzer {
             0.0
         };
         let std_flux = var_flux.sqrt();
-        let flux_thresh = (mean_flux + 1.45 * std_flux).max(0.015 / sens.max(0.5));
+        let std_k = (1.35 / beat_sens.sqrt()).clamp(0.85, 1.9);
+        let flux_thresh = (mean_flux + std_k * std_flux).max(0.22 / beat_sens.max(0.5));
         let cooled = self.elapsed_ms.saturating_sub(self.last_beat_ms) >= BEAT_COOLDOWN_MS;
-        let beat = !is_silent && cooled && self.flux_history.len() >= 3 && flux > flux_thresh;
+        let beat = !is_silent && cooled && self.flux_history.len() >= 3 && norm_flux > flux_thresh;
         let beat_strength = if beat {
             self.last_beat_ms = self.elapsed_ms;
-            ((flux / flux_thresh.max(1e-5)) - 0.7).clamp(0.35, 1.0)
+            ((norm_flux / flux_thresh.max(1e-5)) - 0.7).clamp(0.35, 1.0)
         } else {
             0.0
         };
@@ -317,7 +337,7 @@ impl AudioDspAnalyzer {
         if self.flux_history.len() >= FLUX_HISTORY_LEN {
             self.flux_history.pop_front();
         }
-        self.flux_history.push_back(flux);
+        self.flux_history.push_back(norm_flux);
 
         AudioAnalysisFrame {
             rms,
@@ -382,5 +402,23 @@ mod tests {
         }
         let f_silent = dsp.feed_samples(&[], sr, 100, 25);
         assert!(f_silent.is_silent);
+    }
+
+    #[test]
+    fn detects_beats_at_low_streaming_volume() {
+        let sr = 44_100u32;
+        let mut dsp = AudioDspAnalyzer::new();
+        let bed = sine_wave(330.0, sr as f32, 1024, 0.018);
+        for _ in 0..8 {
+            let f = dsp.feed_samples_with_sens(&bed, sr, 100, 100, 33);
+            assert!(!f.is_silent);
+        }
+        let mut kick_plus_bed = bed.clone();
+        let kick = sine_wave(72.0, sr as f32, 1024, 0.024);
+        for (dst, k) in kick_plus_bed.iter_mut().zip(kick.iter()) {
+            *dst += k;
+        }
+        let f_kick = dsp.feed_samples_with_sens(&kick_plus_bed, sr, 100, 100, 33);
+        assert!(f_kick.beat, "expected scale-invariant beat at quiet level: {f_kick:?}");
     }
 }
