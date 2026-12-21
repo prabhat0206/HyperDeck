@@ -720,6 +720,7 @@ impl AgentConfig {
                     "name": l.name,
                     "bleName": l.ble_name,
                     "family": l.family,
+                    "musicSync": l.music_sync,
                 })
             })
             .collect();
@@ -2661,6 +2662,142 @@ fn default_light_family() -> String {
     "auto".to_string()
 }
 
+fn default_music_sync_mode() -> String {
+    "beatCycle".to_string()
+}
+fn default_music_primary_color() -> String {
+    "#ff2a6d".to_string()
+}
+fn default_music_palette() -> Vec<String> {
+    vec![
+        "#ff2a6d".to_string(),
+        "#ff9e00".to_string(),
+        "#00f5d4".to_string(),
+        "#3a86ff".to_string(),
+    ]
+}
+fn default_music_floor() -> u8 {
+    12
+}
+fn default_music_max() -> u8 {
+    100
+}
+fn default_music_sensitivity() -> u8 {
+    100
+}
+fn default_music_smoothing() -> u8 {
+    45
+}
+fn default_music_beat_punch() -> u8 {
+    55
+}
+
+pub fn normalize_hex_color(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_start_matches('#');
+    if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("#{}", trimmed.to_ascii_lowercase()))
+    } else {
+        None
+    }
+}
+
+pub fn normalize_music_sync_mode(raw: &str) -> String {
+    match raw.trim() {
+        "pulse"
+        | "singleDynamic"
+        | "singleFlash"
+        | "beatCycle"
+        | "frequencyBlend"
+        | "energyShift"
+        | "effectModulate" => raw.trim().to_string(),
+        "pulseColor" => "pulse".to_string(),
+        "single" | "dynamic" => "singleDynamic".to_string(),
+        "flash" | "strobe" => "singleFlash".to_string(),
+        "beat" => "beatCycle".to_string(),
+        "bands" | "freq" => "frequencyBlend".to_string(),
+        "energy" | "gradient" => "energyShift".to_string(),
+        "effect" => "effectModulate".to_string(),
+        _ => default_music_sync_mode(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SmartLightMusicSyncConfig {
+    pub enabled: bool,
+    #[serde(default = "default_music_sync_mode")]
+    pub mode: String,
+    #[serde(default = "default_music_primary_color")]
+    pub primary_color: String,
+    #[serde(default = "default_music_palette")]
+    pub palette: Vec<String>,
+    #[serde(default = "default_music_floor")]
+    pub floor_brightness: u8,
+    #[serde(default = "default_music_max")]
+    pub max_brightness: u8,
+    #[serde(default = "default_music_sensitivity")]
+    pub sensitivity: u8,
+    #[serde(default = "default_music_smoothing")]
+    pub smoothing: u8,
+    #[serde(default = "default_music_beat_punch")]
+    pub beat_punch: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect_mode: Option<u8>,
+    pub delay_ms: u16,
+    #[serde(default = "default_true")]
+    pub auto_delay: bool,
+    #[serde(default = "default_true")]
+    pub auto_pause_silence: bool,
+    pub app_filter: String,
+}
+
+impl Default for SmartLightMusicSyncConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: default_music_sync_mode(),
+            primary_color: default_music_primary_color(),
+            palette: default_music_palette(),
+            floor_brightness: default_music_floor(),
+            max_brightness: default_music_max(),
+            sensitivity: default_music_sensitivity(),
+            smoothing: default_music_smoothing(),
+            beat_punch: default_music_beat_punch(),
+            effect_mode: None,
+            delay_ms: 0,
+            auto_delay: true,
+            auto_pause_silence: true,
+            app_filter: String::new(),
+        }
+    }
+}
+
+impl SmartLightMusicSyncConfig {
+    pub fn normalized(mut c: Self) -> Self {
+        c.mode = normalize_music_sync_mode(&c.mode);
+        c.primary_color = normalize_hex_color(&c.primary_color)
+            .unwrap_or_else(default_music_primary_color);
+        let mut pal: Vec<String> = c
+            .palette
+            .into_iter()
+            .filter_map(|s| normalize_hex_color(&s))
+            .take(8)
+            .collect();
+        if pal.is_empty() {
+            pal = default_music_palette();
+        }
+        c.palette = pal;
+        c.floor_brightness = c.floor_brightness.min(90);
+        c.max_brightness = c.max_brightness.clamp(10, 100).max(c.floor_brightness);
+        c.sensitivity = c.sensitivity.clamp(10, 200);
+        c.smoothing = c.smoothing.min(95);
+        c.beat_punch = c.beat_punch.min(100);
+        c.delay_ms = c.delay_ms.min(500);
+        c.app_filter = cap_chars(c.app_filter.trim(), 128);
+        c
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SmartLightConfig {
@@ -2678,6 +2815,8 @@ pub struct SmartLightConfig {
     pub spi_pixels: u16,
     #[serde(default = "default_spi_order")]
     pub spi_order: u8,
+    #[serde(default)]
+    pub music_sync: SmartLightMusicSyncConfig,
 }
 
 impl Default for SmartLightConfig {
@@ -2692,6 +2831,7 @@ impl Default for SmartLightConfig {
             spi_chip: default_spi_chip(),
             spi_pixels: default_spi_pixels(),
             spi_order: default_spi_order(),
+            music_sync: SmartLightMusicSyncConfig::default(),
         }
     }
 }
@@ -2748,6 +2888,7 @@ impl SmartDevicesConfig {
             l.spi_chip = l.spi_chip.clamp(1, 20);
             l.spi_pixels = l.spi_pixels.clamp(1, 1024);
             l.spi_order = l.spi_order.clamp(1, 12);
+            l.music_sync = SmartLightMusicSyncConfig::normalized(l.music_sync);
             out.push(l);
         }
         c.lights = out;
@@ -4547,6 +4688,17 @@ mod tests {
                         spi_chip: 99,
                         spi_pixels: 5000,
                         spi_order: 0,
+                        music_sync: SmartLightMusicSyncConfig {
+                            mode: "frequencyBlend".to_string(),
+                            primary_color: "FF00AA".to_string(),
+                            palette: vec!["#112233".to_string(), "invalid".to_string(), "ABCDEF".to_string()],
+                            floor_brightness: 95,
+                            max_brightness: 5,
+                            sensitivity: 250,
+                            smoothing: 99,
+                            delay_ms: 999,
+                            ..Default::default()
+                        },
                     },
                     // Duplicate peripheral_id should be dropped
                     SmartLightConfig {
@@ -4569,6 +4721,14 @@ mod tests {
         assert_eq!(light.spi_chip, 20);
         assert_eq!(light.spi_pixels, 1024);
         assert_eq!(light.spi_order, 1);
+        assert_eq!(light.music_sync.mode, "frequencyBlend");
+        assert_eq!(light.music_sync.primary_color, "#ff00aa");
+        assert_eq!(light.music_sync.palette, vec!["#112233", "#abcdef"]);
+        assert_eq!(light.music_sync.floor_brightness, 90);
+        assert_eq!(light.music_sync.max_brightness, 90);
+        assert_eq!(light.music_sync.sensitivity, 200);
+        assert_eq!(light.music_sync.smoothing, 95);
+        assert_eq!(light.music_sync.delay_ms, 500);
 
         let public = norm.to_public(None, |_| (None, false), None, false, Some(true));
         let raw_public = public.to_string();
@@ -4576,5 +4736,9 @@ mod tests {
         assert_eq!(public["smartDevices"]["enabled"], Value::Bool(true));
         assert_eq!(public["smartDevices"]["lights"][0]["id"], "desk-strip");
         assert!(public["smartDevices"]["lights"][0].get("peripheralId").is_none());
+        assert_eq!(
+            public["smartDevices"]["lights"][0]["musicSync"]["mode"],
+            "frequencyBlend"
+        );
     }
 }

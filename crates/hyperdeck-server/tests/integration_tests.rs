@@ -32,7 +32,7 @@ use hyperdeck_extras::obs::ObsMonitor;
 use hyperdeck_extras::photos::PhotoFrame;
 use hyperdeck_extras::rule_engine::RuleEngine;
 use hyperdeck_extras::slack::SlackMonitor;
-use hyperdeck_extras::smart_lights::{MockBleTransport, SmartLightsManager};
+use hyperdeck_extras::smart_lights::{MockAudioTapSource, MockBleTransport, SmartLightsManager};
 use hyperdeck_extras::steam::{SteamLibrary, SteamMonitor};
 use hyperdeck_extras::stocks::{GubaFeed, StockService};
 use hyperdeck_integrations::approvals::ApprovalStore;
@@ -366,8 +366,9 @@ async fn setup_fixture() -> TestFixture {
     let guba = Arc::new(GubaFeed::new());
     let spectrum = SpectrumAnalyzer::new(cfg_store.clone());
     let phone_mic = PhoneMic::new(cfg_store.clone());
-    let smart_lights = SmartLightsManager::with_transport(
+    let smart_lights = SmartLightsManager::with_transport_and_audio(
         MockBleTransport::new(),
+        MockAudioTapSource::new(),
         cfg_store.get().smart_devices.clone(),
         Duration::from_millis(5),
         Duration::from_millis(0),
@@ -1810,6 +1811,7 @@ async fn smart_devices_routes_security_redaction_and_control_gate() {
         spi_chip: 1,
         spi_pixels: 300,
         spi_order: 1,
+        ..Default::default()
     }];
     cfg.pages.push(PageConfig {
         id: "lights".to_string(),
@@ -1871,6 +1873,7 @@ async fn smart_devices_routes_security_redaction_and_control_gate() {
     for blocked_path in [
         "/api/smart-devices/status",
         "/api/smart-devices/ble/status",
+        "/api/smart-devices/audio/status",
         "/api/smart-devices/scan",
         "/api/smart-devices/ble/scan",
         "/api/smart-devices/lights/desk-strip/connect",
@@ -2039,4 +2042,60 @@ async fn smart_devices_routes_security_redaction_and_control_gate() {
     let modes_json: Value = modes_res.json().await.unwrap();
     assert_eq!(modes_json["family"], "LEDDMX-03-");
     assert!(!modes_json["modes"].as_array().unwrap().is_empty());
+
+    // Localhost-only audio status endpoint succeeds locally
+    let audio_status = client
+        .get(format!("http://127.0.0.1:{}/api/smart-devices/audio/status", fx.local_port))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(audio_status.status(), StatusCode::OK);
+    let audio_json: Value = audio_status.json().await.unwrap();
+    assert_eq!(audio_json["supported"], true);
+
+    // Phone/Android query-parameter musicSyncStart / musicSyncConfig / musicSyncStop over USB
+    let ms_start = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/smart-devices/lights/desk-strip/command?action=musicSyncStart&mode=beatCycle&palette=ff2a6d,00f5d4&delayMs=180&autoDelay=false",
+            fx.usb_port
+        ))
+        .header("Authorization", "Bearer usb-test-key-1234567890abcdef123456")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ms_start.status(), StatusCode::OK);
+    let ms_start_json: Value = ms_start.json().await.unwrap();
+    assert_eq!(ms_start_json["light"]["state"]["musicSync"]["active"], true);
+    assert_eq!(ms_start_json["light"]["state"]["musicSync"]["config"]["mode"], "beatCycle");
+    assert_eq!(ms_start_json["light"]["state"]["musicSync"]["effectiveDelayMs"], 180);
+
+    let ms_cfg = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/smart-devices/lights/desk-strip/command?action=musicSyncConfig&mode=singleDynamic&primaryColor=38bdf8&beatPunch=85",
+            fx.usb_port
+        ))
+        .header("Authorization", "Bearer usb-test-key-1234567890abcdef123456")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ms_cfg.status(), StatusCode::OK);
+    let ms_cfg_json: Value = ms_cfg.json().await.unwrap();
+    assert_eq!(ms_cfg_json["light"]["state"]["musicSync"]["config"]["mode"], "singleDynamic");
+    assert_eq!(ms_cfg_json["light"]["state"]["musicSync"]["config"]["primaryColor"], "#38bdf8");
+    assert_eq!(ms_cfg_json["light"]["state"]["musicSync"]["config"]["beatPunch"], 85);
+
+    let ms_stop = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/smart-devices/lights/desk-strip/command?action=musicSyncStop",
+            fx.usb_port
+        ))
+        .header("Authorization", "Bearer usb-test-key-1234567890abcdef123456")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ms_stop.status(), StatusCode::OK);
+    let ms_stop_json: Value = ms_stop.json().await.unwrap();
+    assert_eq!(ms_stop_json["light"]["state"]["musicSync"]["active"], false);
+
+    fx.state.smart_lights.shutdown().await;
 }

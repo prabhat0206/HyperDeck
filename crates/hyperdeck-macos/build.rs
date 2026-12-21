@@ -6,6 +6,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/dock_shim.m");
         println!("cargo:rerun-if-changed=src/theme_shim.m");
         println!("cargo:rerun-if-changed=src/ble_shim.m");
+        println!("cargo:rerun-if-changed=src/audio_tap_shim.m");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=ServiceManagement");
         println!("cargo:rustc-link-lib=framework=IOKit");
@@ -21,6 +22,7 @@ fn main() {
             .file("src/dock_shim.m")
             .file("src/theme_shim.m")
             .file("src/ble_shim.m")
+            .file("src/audio_tap_shim.m")
             .flag("-fobjc-exceptions")
             .compile("pb_pasteboard_shim");
     }

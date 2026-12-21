@@ -1,12 +1,29 @@
 import { API, PANEL_HEADERS, api, h, haptic, store, t, toast } from '../main.js';
 import { W } from '../registry.js';
-import { every } from './helpers.js';
 
 const PRESET_SWATCHES = ['#ff2a2a', '#ff7a00', '#ffaa40', '#ffe033', '#22c55e', '#2dd4bf', '#38bdf8', '#6366f1', '#c026d3', '#ffffff'];
+const MUSIC_STYLES = [
+  ['beatCycle', 's.smart.musicStyleBeatCycle'],
+  ['singleDynamic', 's.smart.musicStyleSingleDynamic'],
+  ['singleFlash', 's.smart.musicStyleSingleFlash'],
+  ['pulse', 's.smart.musicStylePulse'],
+  ['frequencyBlend', 's.smart.musicStyleFrequencyBlend'],
+  ['energyShift', 's.smart.musicStyleEnergyShift'],
+  ['effectModulate', 's.smart.musicStyleEffectModulate'],
+];
 const modeCache = new Map();
 
 function rgbHex(r = 255, g = 160, b = 64) {
   return '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Number(v) || 0)).toString(16).padStart(2, '0')).join('');
+}
+
+function setRangeFill(inp, val) {
+  if (!inp) return;
+  const lo = Number(inp.min) || 0;
+  const hi = Number(inp.max) || 100;
+  const n = Number(val);
+  const pct = hi > lo ? Math.max(0, Math.min(100, ((n - lo) / (hi - lo)) * 100)) : 0;
+  inp.style.setProperty('--p', `${pct.toFixed(1)}%`);
 }
 
 function hexToRgb(hex) {
@@ -35,7 +52,9 @@ async function postCommand(lightId, payload) {
   // Query parameters instead of a JSON body: the Android WebView /agent/* proxy drops POST bodies.
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(payload || {})) {
-    if (v !== undefined && v !== null) qs.set(k, String(v));
+    if (v !== undefined && v !== null) {
+      qs.set(k, Array.isArray(v) ? v.join(',') : String(v));
+    }
   }
   try {
     const r = await fetch(`${API}/smart-devices/lights/${encodeURIComponent(lightId)}/command?${qs.toString()}`, {
@@ -59,6 +78,7 @@ W['smart-light'] = {
   create(box, { o, w }) {
     box.classList.add('w-smart-light');
     const canControl = o.control === true;
+    const showMusicSync = o.showMusicSync !== false;
     const showPresets = o.showPresets !== false;
     const showEffects = o.showEffects !== false;
     const boundId = typeof o.lightId === 'string' ? o.lightId.trim() : '';
@@ -71,6 +91,8 @@ W['smart-light'] = {
     let builtStructureKey = '';
     let lastCmdAt = 0;
     let pollEpoch = 0;
+    let nextLoadAt = 0;
+    let loadingInFlight = false;
 
     const dragging = new Set();
     const throttleTimers = new Map();
@@ -177,24 +199,81 @@ W['smart-light'] = {
           btn.classList.toggle('active', btn.dataset.hex === col && st.activeKind === 'color');
         }
       }
-      if (ui.bri && !dragging.has('brightness') && !freshFromCmd && document.activeElement !== ui.bri) {
-        ui.bri.value = String(st.brightness ?? 100);
-        ui.briVal.textContent = `${ui.bri.value}%`;
+      if (ui.bri && !dragging.has('brightness') && !freshFromCmd) {
+        const bVal = st.brightness ?? 100;
+        ui.bri.value = String(bVal);
+        ui.briVal.textContent = `${bVal}%`;
+        setRangeFill(ui.bri, bVal);
+      } else if (ui.bri) {
+        setRangeFill(ui.bri, ui.bri.value);
       }
       if (ui.modeSel && !freshFromCmd && document.activeElement !== ui.modeSel && st.mode != null) {
         if ([...ui.modeSel.options].some((opt) => Number(opt.value) === st.mode)) {
           ui.modeSel.value = String(st.mode);
         }
       }
-      if (ui.spd && !dragging.has('speed') && !freshFromCmd && document.activeElement !== ui.spd) {
-        ui.spd.value = String(st.speed ?? 50);
-        ui.spdVal.textContent = `${ui.spd.value}%`;
+      if (ui.spd && !dragging.has('speed') && !freshFromCmd) {
+        const sVal = st.speed ?? 50;
+        ui.spd.value = String(sVal);
+        ui.spdVal.textContent = `${sVal}%`;
+        setRangeFill(ui.spd, sVal);
+      } else if (ui.spd) {
+        setRangeFill(ui.spd, ui.spd.value);
       }
       if (ui.playBtn) {
         ui.playBtn.textContent = st.playing === false ? '▶' : '⏸';
       }
       if (ui.dirBtn) {
         ui.dirBtn.textContent = st.reverse ? '⇄' : '→';
+      }
+      const ms = st.musicSync || {};
+      const msActive = !!ms.active;
+      if (ui.musicBtn) {
+        ui.musicBtn.classList.toggle('on', msActive);
+        ui.musicBtn.setAttribute('aria-pressed', String(msActive));
+        ui.musicBtn.style.setProperty('--sl-music-lvl', `${msActive ? (ms.level ?? 0) : 0}%`);
+        if (ui.musicBtnTxt) {
+          ui.musicBtnTxt.textContent = msActive ? t('w.smartLight.musicOn') : t('w.smartLight.musicOff');
+        }
+      }
+      if (ui.musicStyleSel && !freshFromCmd && document.activeElement !== ui.musicStyleSel && ms.config?.mode) {
+        if ([...ui.musicStyleSel.options].some((opt) => opt.value === ms.config.mode)) {
+          ui.musicStyleSel.value = ms.config.mode;
+        }
+      }
+      if (ui.musicPal) {
+        const pal = Array.isArray(ms.config?.palette) && ms.config.palette.length
+          ? ms.config.palette
+          : ['#ff2a6d', '#ff9e00', '#00f5d4', '#3a86ff'];
+        const palKey = pal.join(',');
+        if (ui.musicPal.dataset.palKey !== palKey) {
+          ui.musicPal.dataset.palKey = palKey;
+          ui.musicPal.replaceChildren(...pal.slice(0, 6).map((hex) => {
+            const dotBtn = h('button', 'sml-ms-dot');
+            dotBtn.type = 'button';
+            dotBtn.style.background = hex;
+            dotBtn.title = hex;
+            dotBtn.disabled = !canControl;
+            dotBtn.addEventListener('click', () => {
+              haptic();
+              const cur = currentLight();
+              if (!cur) return;
+              const curMode = cur.state?.musicSync?.config?.mode;
+              const singleMode = (curMode === 'pulse' || curMode === 'singleDynamic' || curMode === 'singleFlash')
+                ? curMode
+                : 'singleDynamic';
+              sendCmd(cur.id, { action: 'musicSyncConfig', primaryColor: hex, mode: singleMode });
+            });
+            return dotBtn;
+          }));
+        }
+      }
+      if (ui.musicHint) {
+        let msg = '';
+        if (ms.error) msg = ms.error;
+        else if (msActive && (ms.status === 'permissionDenied' || ms.status === 'permissionOrSilent')) msg = t('w.smartLight.musicPerm');
+        ui.musicHint.textContent = msg;
+        ui.musicHint.hidden = !msg;
       }
     };
 
@@ -231,6 +310,7 @@ W['smart-light'] = {
         light.family,
         lights.map((l) => [l.id, l.name]),
         canControl,
+        showMusicSync,
         showPresets,
         showEffects,
         !!modeCatalog,
@@ -341,22 +421,26 @@ W['smart-light'] = {
       briIn.min = '0';
       briIn.max = '100';
       briIn.step = '1';
+      briIn.value = String(light.state?.brightness ?? 100);
       briIn.disabled = !canControl;
       briIn.setAttribute('aria-label', t('s.smart.brightness'));
-      const briVal = h('span', 'sml-val', '100%');
-      briIn.addEventListener('pointerdown', () => dragging.add('brightness'));
+      setRangeFill(briIn, briIn.value);
+      const briVal = h('span', 'sml-val', `${briIn.value}%`);
+      briIn.addEventListener('pointerdown', (e) => { dragging.add('brightness'); e.stopPropagation(); });
       for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) {
         briIn.addEventListener(ev, () => dragging.delete('brightness'));
       }
       briIn.addEventListener('input', () => {
         const val = Number(briIn.value);
         briVal.textContent = `${val}%`;
+        setRangeFill(briIn, val);
         sendThrottled(light.id, 'brightness', { action: 'brightness', value: val }, { brightness: val }, false);
       });
       briIn.addEventListener('change', () => {
         dragging.delete('brightness');
         const val = Number(briIn.value);
         briVal.textContent = `${val}%`;
+        setRangeFill(briIn, val);
         sendThrottled(light.id, 'brightness', { action: 'brightness', value: val }, { brightness: val }, true);
       });
       ui.bri = briIn;
@@ -420,27 +504,72 @@ W['smart-light'] = {
         spdIn.min = '1';
         spdIn.max = '100';
         spdIn.step = '1';
+        spdIn.value = String(light.state?.speed ?? 50);
         spdIn.disabled = !canControl;
         spdIn.setAttribute('aria-label', t('s.smart.speed'));
-        const spdVal = h('span', 'sml-val', '50%');
-        spdIn.addEventListener('pointerdown', () => dragging.add('speed'));
+        setRangeFill(spdIn, spdIn.value);
+        const spdVal = h('span', 'sml-val', `${spdIn.value}%`);
+        spdIn.addEventListener('pointerdown', (e) => { dragging.add('speed'); e.stopPropagation(); });
         for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) {
           spdIn.addEventListener(ev, () => dragging.delete('speed'));
         }
         spdIn.addEventListener('input', () => {
           const val = Number(spdIn.value);
           spdVal.textContent = `${val}%`;
+          setRangeFill(spdIn, val);
           sendThrottled(light.id, 'speed', { action: 'speed', value: val }, { speed: val }, false);
         });
         spdIn.addEventListener('change', () => {
           dragging.delete('speed');
           const val = Number(spdIn.value);
           spdVal.textContent = `${val}%`;
+          setRangeFill(spdIn, val);
           sendThrottled(light.id, 'speed', { action: 'speed', value: val }, { speed: val }, true);
         });
         ui.spd = spdIn;
         ui.spdVal = spdVal;
         bodyKids.push(h('div', 'sml-row', h('span', 'sml-lbl', t('s.smart.speed')), spdIn, spdVal));
+      }
+
+      if (showMusicSync) {
+        const musicBtnTxt = h('span', null, t('w.smartLight.musicOff'));
+        const musicBtn = h('button', 'sml-ms-btn', h('span', 'sml-ms-eq'), musicBtnTxt);
+        musicBtn.type = 'button';
+        musicBtn.disabled = !canControl;
+        musicBtn.addEventListener('click', () => {
+          haptic();
+          const cur = currentLight();
+          if (!cur) return;
+          const active = !!cur.state?.musicSync?.active;
+          const payload = active ? { action: 'musicSyncStop' } : { action: 'musicSyncStart' };
+          sendCmd(cur.id, payload, {
+            power: active ? cur.state?.power : true,
+            activeKind: active ? 'color' : 'musicSync',
+            musicSync: { ...(cur.state?.musicSync || {}), active: !active },
+          });
+        });
+        const musicStyleSel = h('select', 'sml-ms-sel', ...MUSIC_STYLES.map(([val, key]) => {
+          const opt = h('option', null, t(key));
+          opt.value = val;
+          return opt;
+        }));
+        musicStyleSel.disabled = !canControl;
+        musicStyleSel.setAttribute('aria-label', t('s.smart.musicStyle'));
+        musicStyleSel.addEventListener('change', () => {
+          haptic();
+          const cur = currentLight();
+          if (!cur) return;
+          sendCmd(cur.id, { action: 'musicSyncConfig', mode: musicStyleSel.value });
+        });
+        const musicPal = h('div', 'sml-ms-pal');
+        const musicHint = h('div', 'sml-ms-hint');
+        musicHint.hidden = true;
+        ui.musicBtn = musicBtn;
+        ui.musicBtnTxt = musicBtnTxt;
+        ui.musicStyleSel = musicStyleSel;
+        ui.musicPal = musicPal;
+        ui.musicHint = musicHint;
+        bodyKids.push(h('div', 'sml-ms-row', musicBtn, musicStyleSel, musicPal), musicHint);
       }
 
       if (!canControl) {
@@ -451,22 +580,27 @@ W['smart-light'] = {
       syncUi();
     };
 
-    const load = every(4000, async () => {
+    const load = async () => {
+      if (loadingInFlight || Date.now() < nextLoadAt) return;
+      loadingInFlight = true;
       const epoch = ++pollEpoch;
       try {
         const res = await api('/smart-devices/lights', 'GET', 4000);
-        if (gone || epoch !== pollEpoch) return true;
+        if (gone || epoch !== pollEpoch) return;
         data = res;
         failed = false;
         await rebuild();
-        return true;
+        const anySync = (data?.lights || []).some((l) => l.state?.musicSync?.active);
+        nextLoadAt = Date.now() + (anySync ? 1000 : 4000);
       } catch (_) {
-        if (gone || epoch !== pollEpoch) return false;
+        if (gone || epoch !== pollEpoch) return;
         failed = true;
         if (!data) await rebuild();
-        return false;
+        nextLoadAt = Date.now() + 8000;
+      } finally {
+        loadingInFlight = false;
       }
-    }, 8000);
+    };
 
     return {
       update(kind) {

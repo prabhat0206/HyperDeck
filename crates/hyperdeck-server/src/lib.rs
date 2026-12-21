@@ -489,6 +489,10 @@ pub fn build_router(state: AppState) -> Router {
             get(routes_smart_devices::get_status),
         )
         .route(
+            "/api/smart-devices/audio/status",
+            get(routes_smart_devices::get_audio_status),
+        )
+        .route(
             "/api/smart-devices/scan",
             post(routes_smart_devices::post_scan),
         )

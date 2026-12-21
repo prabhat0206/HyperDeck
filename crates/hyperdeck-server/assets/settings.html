@@ -226,8 +226,19 @@ table.items td.val { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo
 .smart-deck-swatches { display: flex; gap: 6px; flex-wrap: wrap; }
 .smart-deck-swatches button { width: 24px; height: 24px; border-radius: 7px; border: 2px solid rgba(255,255,255,.18); cursor: pointer; padding: 0; }
 .smart-deck-swatches button.on { border-color: var(--text); transform: scale(1.06); }
-.smart-slider-row { display: grid; grid-template-columns: 110px minmax(100px, 1fr) 44px; gap: 10px; align-items: center; }
+.smart-slider-row { display: grid; grid-template-columns: 120px minmax(100px, 1fr) 52px; gap: 10px; align-items: center; }
 .smart-slider-row output { text-align: right; font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--muted); }
+.smart-music-card { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 2px; display: grid; gap: 9px; }
+.smart-pal-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.smart-pal-chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 4px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); }
+.smart-pal-chip input[type=color] { width: 26px; height: 22px; border: 0; padding: 0; background: none; cursor: pointer; }
+.smart-pal-chip button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 12px; line-height: 1; padding: 0 3px; }
+.smart-pal-chip button:hover { color: var(--danger); }
+.smart-meter-wrap { display: flex; align-items: center; gap: 8px; }
+.smart-meter { flex: 1; height: 7px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
+.smart-meter-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), #ff2a6d); transition: width 60ms linear; }
+.smart-meter-beat { width: 9px; height: 9px; border-radius: 50%; background: var(--line); transition: transform 80ms ease, background 80ms ease; }
+.smart-meter-beat.on { background: #ff2a6d; transform: scale(1.25); box-shadow: 0 0 8px #ff2a6d; }
 @media (max-width: 700px) { .cal-row { grid-template-columns: 1fr 44px auto; } .feed-row { grid-template-columns: 1fr 1fr auto; } .cam-row { grid-template-columns: 1fr 80px 80px auto; } .cal-row .cal-url { grid-column: 1 / -1; grid-row: 2; } }
 
 /* shortcuts */
@@ -4798,11 +4809,29 @@ const SMART_FAMILIES = [
 const SMART_SPI_CHIPS = [[1, 'WS2811'], [2, 'WS2812B'], [3, 'UCS1903'], [4, 'SM16703'], [5, 'TM1804'], [6, 'SK6812'], [7, 'GS8206']];
 const SMART_SPI_ORDERS = [[1, 'RGB'], [2, 'RBG'], [3, 'GRB'], [4, 'GBR'], [5, 'BRG'], [6, 'BGR'], [7, 'RGBW'], [8, 'RBGW'], [9, 'GRBW'], [10, 'GBRW'], [11, 'BRGW'], [12, 'BGRW']];
 const SMART_SWATCHES = ['#ff0000', '#ff6b00', '#ffaa40', '#ffd700', '#00ff66', '#2dd4bf', '#00aaff', '#4f46e5', '#aa00ff', '#ff00aa', '#ffffff'];
+const SMART_MUSIC_MODES = [
+  ['beatCycle', 's.smart.musicStyleBeatCycle'],
+  ['singleDynamic', 's.smart.musicStyleSingleDynamic'],
+  ['singleFlash', 's.smart.musicStyleSingleFlash'],
+  ['pulse', 's.smart.musicStylePulse'],
+  ['frequencyBlend', 's.smart.musicStyleFrequencyBlend'],
+  ['energyShift', 's.smart.musicStyleEnergyShift'],
+  ['effectModulate', 's.smart.musicStyleEffectModulate'],
+];
+const SMART_MUSIC_PRESETS = [
+  { name: 'Neon Club', primary: '#ff2a6d', palette: ['#ff2a6d', '#ff9e00', '#00f5d4', '#3a86ff'] },
+  { name: 'Warm Sunset', primary: '#ff5400', palette: ['#ff0054', '#ff5400', '#ffbd00', '#ffe66d'] },
+  { name: 'Cyberpunk', primary: '#f72585', palette: ['#f72585', '#7209b7', '#4cc9f0', '#00f5d4'] },
+  { name: 'Lo-Fi Chill', primary: '#7c3aed', palette: ['#4c1d95', '#7c3aed', '#ec4899', '#f59e0b'] },
+  { name: 'Ocean', primary: '#00b4d8', palette: ['#03045e', '#0077b6', '#00b4d8', '#90e0ef'] },
+];
 let smartScanResults = [];
 let smartLiveLights = [];
 let smartAdapter = null;
+let smartAudioStatus = null;
 let smartSelectedId = '';
 let smartScanning = false;
+let smartPollTick = 0;
 const smartModeCatalogs = new Map();
 const smartDragging = new Set();
 const smartThrottle = new Map();
@@ -4929,6 +4958,70 @@ function smartSendThrottled(lightId, key, payload, immediate = false) {
   }
 }
 
+function smartMusicConfigOf(light) {
+  light.musicSync ??= {};
+  const ms = light.musicSync;
+  ms.mode ||= 'beatCycle';
+  ms.primaryColor ||= '#ff2a6d';
+  if (!Array.isArray(ms.palette) || !ms.palette.length) {
+    ms.palette = ['#ff2a6d', '#ff9e00', '#00f5d4', '#3a86ff'];
+  }
+  ms.floorBrightness = Number.isFinite(Number(ms.floorBrightness)) ? Number(ms.floorBrightness) : 12;
+  ms.maxBrightness = Number.isFinite(Number(ms.maxBrightness)) ? Number(ms.maxBrightness) : 100;
+  ms.sensitivity = Number.isFinite(Number(ms.sensitivity)) ? Number(ms.sensitivity) : 100;
+  ms.smoothing = Number.isFinite(Number(ms.smoothing)) ? Number(ms.smoothing) : 45;
+  ms.beatPunch = Number.isFinite(Number(ms.beatPunch)) ? Number(ms.beatPunch) : 55;
+  ms.effectMode = ms.effectMode != null && Number.isFinite(Number(ms.effectMode)) ? Number(ms.effectMode) : null;
+  ms.delayMs = Number.isFinite(Number(ms.delayMs)) ? Number(ms.delayMs) : 0;
+  if (ms.autoDelay === undefined) ms.autoDelay = true;
+  if (ms.autoPauseSilence === undefined) ms.autoPauseSilence = true;
+  ms.appFilter = typeof ms.appFilter === 'string' ? ms.appFilter : '';
+  return ms;
+}
+
+function smartMusicPayload(ms) {
+  const payload = {
+    mode: ms.mode,
+    primaryColor: ms.primaryColor,
+    palette: [...ms.palette],
+    floorBrightness: ms.floorBrightness,
+    maxBrightness: ms.maxBrightness,
+    sensitivity: ms.sensitivity,
+    smoothing: ms.smoothing,
+    beatPunch: ms.beatPunch,
+    delayMs: ms.delayMs,
+    autoDelay: !!ms.autoDelay,
+    autoPauseSilence: !!ms.autoPauseSilence,
+    appFilter: ms.appFilter || '',
+  };
+  if (ms.effectMode != null) payload.effectMode = ms.effectMode;
+  return payload;
+}
+
+function smartMusicStatusText(liveMs, audio) {
+  const st = liveMs?.status || 'off';
+  if (liveMs?.error) return liveMs.error;
+  if (st === 'unsupported' || (audio && audio.supported === false)) return t('s.smart.musicUnsupported');
+  if (st === 'permissionDenied' || audio?.permission === 'denied') return t('s.smart.musicPermissionDenied');
+  if (st === 'permissionOrSilent' || audio?.silentSuspected) return t('s.smart.musicSilentSuspected');
+  if (liveMs?.active) {
+    return st === 'waitingForAudio' ? t('s.smart.musicWaiting') : t('s.smart.musicRunning');
+  }
+  return '';
+}
+
+function smartAudioOutputHint(audio, liveMs) {
+  if (!audio) return '';
+  const name = audio.outputName || 'Default output';
+  const tr = audio.outputTransport || 'other';
+  const rec = liveMs?.recommendedDelayMs ?? audio.recommendedDelayMs ?? 0;
+  const eff = liveMs?.effectiveDelayMs ?? rec;
+  const isBt = tr === 'bluetooth' || tr === 'bluetoothLe' || tr === 'airplay';
+  return isBt
+    ? `${name} (${tr} · ~${rec} ms latency, active delay ${eff} ms)`
+    : `${name} (${tr} · ${eff} ms delay)`;
+}
+
 function smartAdapterText(a) {
   if (!a) return '';
   if (a.ready) return t('s.smart.bleReady');
@@ -5009,16 +5102,58 @@ function updateSmartLiveUi() {
     micSens.value = String(st.micSensitivity ?? 60);
     if (micSensOut) micSensOut.textContent = `${micSens.value}%`;
   }
+  const liveMs = st.musicSync || {};
+  const msBtn = deck.querySelector('#smartMusicToggleBtn');
+  if (msBtn) {
+    msBtn.textContent = liveMs.active ? t('s.smart.musicSyncStop') : t('s.smart.musicSyncStart');
+    msBtn.classList.toggle('primary', !liveMs.active);
+    msBtn.classList.toggle('danger', !!liveMs.active);
+  }
+  const msMeter = deck.querySelector('#smartMusicMeterFill');
+  if (msMeter) msMeter.style.width = `${liveMs.active ? (liveMs.level ?? 0) : 0}%`;
+  const msBeat = deck.querySelector('#smartMusicBeatDot');
+  if (msBeat) msBeat.classList.toggle('on', !!(liveMs.active && liveMs.beat));
+  const msStatus = deck.querySelector('#smartMusicStatus');
+  if (msStatus) msStatus.textContent = smartMusicStatusText(liveMs, smartAudioStatus);
+  const msOutHint = deck.querySelector('#smartMusicOutputHint');
+  if (msOutHint) msOutHint.textContent = smartAudioOutputHint(smartAudioStatus, liveMs);
+  const msBtBtn = deck.querySelector('#smartMusicBtBtn');
+  if (msBtBtn) {
+    const rec = liveMs.recommendedDelayMs || smartAudioStatus?.recommendedDelayMs || 180;
+    msBtBtn.textContent = t('s.smart.musicBluetoothBtn', { ms: rec });
+  }
 }
 
-async function refreshSmartDevicesLive(initBle = false) {
+async function refreshSmartDevicesLive(initBle = false, includeAudio = false) {
   if (document.hidden && !initBle) return;
   try {
-    const res = await fetch('/api/smart-devices/ble/status' + (initBle ? '?init=1' : ''), { cache: 'no-store' });
-    if (!res.ok) return;
-    const data = await res.json();
-    smartAdapter = data.adapter || null;
-    smartLiveLights = Array.isArray(data.lights) ? data.lights : [];
+    const bleP = fetch('/api/smart-devices/ble/status' + (initBle ? '?init=1' : ''), { cache: 'no-store' });
+    const audioP = includeAudio ? fetch('/api/smart-devices/audio/status', { cache: 'no-store' }).catch(() => null) : null;
+    const res = await bleP;
+    if (res.ok) {
+      const data = await res.json();
+      smartAdapter = data.adapter || null;
+      smartLiveLights = Array.isArray(data.lights) ? data.lights : [];
+    }
+    if (audioP) {
+      const aRes = await audioP;
+      if (aRes && aRes.ok) {
+        const prevApps = JSON.stringify(smartAudioStatus?.apps || []);
+        smartAudioStatus = await aRes.json();
+        if (JSON.stringify(smartAudioStatus?.apps || []) !== prevApps) {
+          const appSel = $('smartMusicAppSel');
+          if (appSel && document.activeElement !== appSel) {
+            const cur = appSel.value;
+            appSel.replaceChildren(
+              h('option', { value: '' }, t('s.smart.musicSourceAll')),
+              ...(smartAudioStatus.apps || []).map((a) =>
+                h('option', { value: a.bundleId, selected: a.bundleId === cur },
+                  `${a.name || a.bundleId}${a.runningOutput ? ' ●' : ''}`)),
+            );
+          }
+        }
+      }
+    }
     updateSmartLiveUi();
   } catch (_) {}
 }
@@ -5216,6 +5351,233 @@ async function renderSmartControlDeck() {
     );
   }
 
+  // Mac Music Sync builder (persists user color/style preferences and pushes live updates when syncing)
+  const ms = smartMusicConfigOf(light);
+  const liveMs = st.musicSync || {};
+  const pushMusicLive = (immediate = false) => {
+    changed();
+    const isLive = !!smartLiveLights.find((x) => x.id === light.id)?.state?.musicSync?.active;
+    if (isLive) {
+      smartSendThrottled(light.id, 'musicSyncConfig', { action: 'musicSyncConfig', ...smartMusicPayload(ms) }, immediate);
+    }
+  };
+
+  const musicToggleBtn = h('button', {
+    type: 'button',
+    id: 'smartMusicToggleBtn',
+    class: 'btn sm ' + (liveMs.active ? 'danger' : 'primary'),
+    onclick: async () => {
+      const currentlyActive = !!smartLiveLights.find((x) => x.id === light.id)?.state?.musicSync?.active;
+      const payload = currentlyActive
+        ? { action: 'musicSyncStop' }
+        : { action: 'musicSyncStart', ...smartMusicPayload(ms) };
+      ms.enabled = !currentlyActive;
+      changed();
+      const updated = await smartSendCommand(light.id, payload);
+      if (!updated && !currentlyActive) {
+        ms.enabled = false;
+      }
+      refreshSmartDevicesLive(false, true);
+    },
+  }, liveMs.active ? t('s.smart.musicSyncStop') : t('s.smart.musicSyncStart'));
+
+  const musicEffectRow = h('div', { class: 'smart-deck-row', id: 'smartMusicEffectRow', hidden: ms.mode !== 'effectModulate' },
+    h('label', { for: 'smartMusicEffectSel', style: { minWidth: '100px' } }, t('s.smart.musicEffectMode')),
+    h('select', {
+      id: 'smartMusicEffectSel',
+      style: { flex: '1', minWidth: '180px' },
+      onchange: (e) => { ms.effectMode = Number(e.target.value); pushMusicLive(true); },
+    }, ...(modes.length ? modes : [{ id: ms.effectMode ?? st.mode ?? 1, name: `Mode ${ms.effectMode ?? st.mode ?? 1}` }]).map((m) =>
+      h('option', { value: String(m.id), selected: m.id === (ms.effectMode ?? st.mode ?? 1) }, m.name))));
+
+  const musicModeSel = h('select', {
+    id: 'smartMusicModeSel',
+    style: { flex: '1', minWidth: '180px' },
+    onchange: (e) => {
+      ms.mode = e.target.value;
+      musicEffectRow.hidden = ms.mode !== 'effectModulate';
+      pushMusicLive(true);
+    },
+  }, ...SMART_MUSIC_MODES.map(([val, key]) => h('option', { value: val, selected: ms.mode === val }, t(key))));
+
+  const musicPrimaryIn = h('input', {
+    type: 'color',
+    id: 'smartMusicPrimary',
+    value: ms.primaryColor,
+    oninput: (e) => { ms.primaryColor = e.target.value; pushMusicLive(false); },
+    onchange: (e) => { ms.primaryColor = e.target.value; pushMusicLive(true); },
+  });
+
+  const palHost = h('div', { class: 'smart-pal-chips', id: 'smartMusicPaletteHost' });
+  const renderPaletteChips = () => {
+    const chips = ms.palette.map((hex, idx) => h('span', { class: 'smart-pal-chip' },
+      h('input', {
+        type: 'color',
+        value: hex,
+        'aria-label': `${t('s.smart.musicPalette')} ${idx + 1}`,
+        oninput: (e) => { ms.palette[idx] = e.target.value; pushMusicLive(false); },
+        onchange: (e) => { ms.palette[idx] = e.target.value; pushMusicLive(true); },
+      }),
+      ms.palette.length > 1 ? h('button', {
+        type: 'button',
+        title: t('s.js.remove'),
+        onclick: () => { ms.palette.splice(idx, 1); renderPaletteChips(); pushMusicLive(true); },
+      }, '×') : null));
+    if (ms.palette.length < 8) {
+      chips.push(h('button', {
+        type: 'button',
+        class: 'btn sm',
+        onclick: () => {
+          ms.palette.push(SMART_SWATCHES[ms.palette.length % SMART_SWATCHES.length]);
+          renderPaletteChips();
+          pushMusicLive(true);
+        },
+      }, t('s.smart.musicAddColor')));
+    }
+    palHost.replaceChildren(...chips);
+  };
+  renderPaletteChips();
+
+  const presetRow = h('div', { class: 'smart-deck-row' },
+    h('span', { class: 'hint', style: { minWidth: '100px' } }, t('s.smart.musicPresets')),
+    ...SMART_MUSIC_PRESETS.map((p) => h('button', {
+      type: 'button',
+      class: 'btn sm',
+      onclick: () => {
+        ms.primaryColor = p.primary;
+        ms.palette = [...p.palette];
+        musicPrimaryIn.value = p.primary;
+        renderPaletteChips();
+        pushMusicLive(true);
+      },
+    }, p.name)));
+
+  const appSel = h('select', {
+    id: 'smartMusicAppSel',
+    style: { flex: '1', minWidth: '180px' },
+    onchange: (e) => { ms.appFilter = e.target.value; pushMusicLive(true); },
+  },
+    h('option', { value: '', selected: !ms.appFilter }, t('s.smart.musicSourceAll')),
+    ...(smartAudioStatus?.apps || []).map((a) =>
+      h('option', { value: a.bundleId, selected: a.bundleId === ms.appFilter },
+        `${a.name || a.bundleId}${a.runningOutput ? ' ●' : ''}`)));
+  if (ms.appFilter && !(smartAudioStatus?.apps || []).some((a) => a.bundleId === ms.appFilter)) {
+    appSel.append(h('option', { value: ms.appFilter, selected: true }, ms.appFilter));
+  }
+
+  const makeMusicSlider = (id, outId, labelText, min, max, initial, unit, onVal) => {
+    const out = h('output', { id: outId }, `${initial}${unit}`);
+    const inp = h('input', {
+      type: 'range',
+      id,
+      min: String(min),
+      max: String(max),
+      value: String(initial),
+      oninput: (e) => {
+        const v = Number(e.target.value);
+        out.textContent = `${v}${unit}`;
+        onVal(v, false);
+      },
+      onchange: (e) => {
+        const v = Number(e.target.value);
+        out.textContent = `${v}${unit}`;
+        onVal(v, true);
+      },
+    });
+    return h('div', { class: 'smart-slider-row' }, h('label', { for: id }, labelText), inp, out);
+  };
+
+  const delayInp = makeMusicSlider('smartMusicDelay', 'smartMusicDelayOut', t('s.smart.musicDelay'), 0, 500, ms.delayMs ?? 0, 'ms', (v, imm) => {
+    ms.delayMs = v;
+    if (ms.autoDelay) {
+      ms.autoDelay = false;
+      const autoBox = $('smartMusicAutoDelay');
+      if (autoBox) autoBox.checked = false;
+    }
+    pushMusicLive(imm);
+  });
+
+  const musicCard = h('div', { class: 'smart-music-card', id: 'smartMusicDeck' },
+    h('div', { class: 'smart-deck-row', style: { justifyContent: 'space-between' } },
+      h('div', { class: 'row', style: { gap: '8px' } }, h('b', {}, t('s.smart.musicSyncTitle'))),
+      musicToggleBtn),
+    h('div', { class: 'hint' }, t('s.smart.musicSyncHint')),
+    h('div', { class: 'smart-meter-wrap' },
+      h('span', { class: 'smart-meter-beat', id: 'smartMusicBeatDot' }),
+      h('div', { class: 'smart-meter' }, h('div', { class: 'smart-meter-fill', id: 'smartMusicMeterFill' }))),
+    h('div', { class: 'hint', id: 'smartMusicStatus', role: 'status' }),
+    h('div', { class: 'smart-deck-row' },
+      h('label', { for: 'smartMusicAppSel', style: { minWidth: '100px' } }, t('s.smart.musicSource')),
+      appSel),
+    h('div', { class: 'smart-deck-row' },
+      h('label', { for: 'smartMusicModeSel', style: { minWidth: '100px' } }, t('s.smart.musicStyle')),
+      musicModeSel),
+    musicEffectRow,
+    h('div', { class: 'smart-deck-row' },
+      h('label', { for: 'smartMusicPrimary', style: { minWidth: '100px' } }, t('s.smart.musicPrimary')),
+      musicPrimaryIn,
+      h('span', { class: 'hint', style: { marginLeft: '6px' } }, t('s.smart.musicPalette')),
+      palHost),
+    presetRow,
+    makeMusicSlider('smartMusicFloor', 'smartMusicFloorOut', t('s.smart.musicFloor'), 0, 90, ms.floorBrightness ?? 12, '%', (v, imm) => {
+      ms.floorBrightness = v;
+      if (ms.maxBrightness < v) ms.maxBrightness = v;
+      pushMusicLive(imm);
+    }),
+    makeMusicSlider('smartMusicMax', 'smartMusicMaxOut', t('s.smart.musicMax'), 10, 100, ms.maxBrightness ?? 100, '%', (v, imm) => {
+      ms.maxBrightness = Math.max(v, ms.floorBrightness);
+      pushMusicLive(imm);
+    }),
+    makeMusicSlider('smartMusicSens', 'smartMusicSensOut', t('s.smart.musicSensitivity'), 10, 200, ms.sensitivity ?? 100, '%', (v, imm) => {
+      ms.sensitivity = v;
+      pushMusicLive(imm);
+    }),
+    makeMusicSlider('smartMusicSmooth', 'smartMusicSmoothOut', t('s.smart.musicSmoothing'), 0, 95, ms.smoothing ?? 45, '%', (v, imm) => {
+      ms.smoothing = v;
+      pushMusicLive(imm);
+    }),
+    makeMusicSlider('smartMusicPunch', 'smartMusicPunchOut', t('s.smart.musicBeatPunch'), 0, 100, ms.beatPunch ?? 55, '%', (v, imm) => {
+      ms.beatPunch = v;
+      pushMusicLive(imm);
+    }),
+    h('div', { class: 'smart-deck-row', style: { justifyContent: 'space-between' } },
+      h('label', { class: 'check' },
+        h('input', {
+          type: 'checkbox',
+          id: 'smartMusicAutoDelay',
+          checked: ms.autoDelay !== false,
+          onchange: (e) => { ms.autoDelay = e.target.checked; pushMusicLive(true); },
+        }),
+        t('s.smart.musicAutoDelay')),
+      h('button', {
+        type: 'button',
+        id: 'smartMusicBtBtn',
+        class: 'btn sm',
+        onclick: () => {
+          const rec = liveMs.recommendedDelayMs || smartAudioStatus?.recommendedDelayMs || 180;
+          ms.autoDelay = false;
+          ms.delayMs = rec;
+          const autoBox = $('smartMusicAutoDelay');
+          if (autoBox) autoBox.checked = false;
+          const rEl = $('smartMusicDelay');
+          const oEl = $('smartMusicDelayOut');
+          if (rEl) rEl.value = String(rec);
+          if (oEl) oEl.textContent = `${rec}ms`;
+          pushMusicLive(true);
+        },
+      }, t('s.smart.musicBluetoothBtn', { ms: liveMs.recommendedDelayMs || smartAudioStatus?.recommendedDelayMs || 180 }))),
+    delayInp,
+    h('div', { class: 'hint', id: 'smartMusicOutputHint' }),
+    h('label', { class: 'check' },
+      h('input', {
+        type: 'checkbox',
+        checked: ms.autoPauseSilence !== false,
+        onchange: (e) => { ms.autoPauseSilence = e.target.checked; pushMusicLive(true); },
+      }),
+      t('s.smart.musicSilence')),
+  );
+  kids.push(musicCard);
+
   kids.push(h('div', { class: 'hint', id: 'smartDeckStatus', role: 'status' }));
   deckHost.replaceChildren(h('div', { class: 'smart-deck' }, ...kids));
   updateSmartLiveUi();
@@ -5386,9 +5748,13 @@ if ($('smartScanBtn')) {
   setInterval(() => {
     const card = $('bleLightingCard');
     if (card && !card.hidden && !card.classList.contains('solo-off')) {
-      refreshSmartDevicesLive(false);
+      const anySync = smartLiveLights.some((x) => x.state?.musicSync?.active);
+      smartPollTick = (smartPollTick + 1) % 6;
+      if (anySync || smartPollTick === 0) {
+        refreshSmartDevicesLive(false, smartPollTick === 0);
+      }
     }
-  }, 3000);
+  }, 500);
 }
 // ---------------------------------------------------------------- app console
 const consoleKeysText = (p) => (p.keys || []).map((k) => (k.label && k.label !== k.keys ? `${k.label} = ${k.keys}` : k.keys)).join('\n');
@@ -7023,7 +7389,7 @@ function bindForm() {
   bindCodexBar();
   renderMqtt();
   renderSmartDevices();
-  refreshSmartDevicesLive(true);
+  refreshSmartDevicesLive(true, true);
   renderSlack();
   renderSlackScopes();
   renderOpenClaw();
@@ -7711,7 +8077,7 @@ function applyFocus(route, keepFocus) {
     : []));
   // keyboard and screen readers land on the setting the address names, not back at the top of the page
   if (card && !keepFocus) { card.tabIndex = -1; card.focus({ preventScroll: true }); }
-  if (card?.id === 'bleLightingCard') refreshSmartDevicesLive(true);
+  if (card?.id === 'bleLightingCard') refreshSmartDevicesLive(true, true);
 }
 
 function markIndex({ reveal = true } = {}) {

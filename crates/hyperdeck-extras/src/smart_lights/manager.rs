@@ -2,13 +2,18 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use hyperdeck_core::config::{SmartDevicesConfig, SmartLightConfig};
+use hyperdeck_core::config::{
+    SmartDevicesConfig, SmartLightConfig, SmartLightMusicSyncConfig,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
+use super::audio_source::{AudioTapInfo, AudioTapSource, default_audio_source};
+use super::dsp::AudioDspAnalyzer;
 use super::modes::{ModeCatalog, catalog_for_family};
+use super::music_sync::{MusicSyncEngine, MusicSyncSnapshot, SyncOutputFrame};
 use super::protocol::{
     FamilyCapabilities, ProtocolFamily, encode_brightness, encode_direction, encode_handshake,
     encode_mic_mode, encode_mic_sensitivity, encode_mode, encode_play_pause, encode_power,
@@ -18,7 +23,8 @@ use super::transport::{
     BleAdapterStatus, BleDiscoveredDevice, BleTransport, default_ble_transport,
 };
 
-const DEFAULT_MIN_WRITE_INTERVAL: Duration = Duration::from_millis(40);
+const DEFAULT_MIN_WRITE_INTERVAL: Duration = Duration::from_millis(35);
+const DEFAULT_SYNC_TICK_INTERVAL: Duration = Duration::from_millis(33);
 const DEFAULT_POST_CONNECT_SETTLE: Duration = Duration::from_millis(300);
 const DEFAULT_CONNECT_TIMEOUT_SEC: f64 = 12.0;
 const DEFAULT_WRITE_TIMEOUT_SEC: f64 = 5.0;
@@ -29,6 +35,7 @@ pub enum SmartLightError {
     NotFound(String),
     InvalidCommand(String),
     Ble(String),
+    Audio(String),
 }
 
 impl std::fmt::Display for SmartLightError {
@@ -38,11 +45,30 @@ impl std::fmt::Display for SmartLightError {
             Self::NotFound(id) => write!(f, "Smart light '{id}' not found"),
             Self::InvalidCommand(msg) => write!(f, "{msg}"),
             Self::Ble(msg) => write!(f, "{msg}"),
+            Self::Audio(msg) => write!(f, "{msg}"),
         }
     }
 }
 
 impl std::error::Error for SmartLightError {}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MusicSyncPatch {
+    pub mode: Option<String>,
+    pub primary_color: Option<String>,
+    pub palette: Option<Vec<String>>,
+    pub floor_brightness: Option<u8>,
+    pub max_brightness: Option<u8>,
+    pub sensitivity: Option<u8>,
+    pub smoothing: Option<u8>,
+    pub beat_punch: Option<u8>,
+    pub effect_mode: Option<u8>,
+    pub delay_ms: Option<u16>,
+    pub auto_delay: Option<bool>,
+    pub auto_pause_silence: Option<bool>,
+    pub app_filter: Option<String>,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
@@ -88,6 +114,15 @@ pub enum LightCommand {
         order: u8,
         chip: u8,
     },
+    MusicSyncStart {
+        #[serde(flatten)]
+        patch: MusicSyncPatch,
+    },
+    MusicSyncStop,
+    MusicSyncConfig {
+        #[serde(flatten)]
+        patch: MusicSyncPatch,
+    },
 }
 
 fn default_white_byte() -> u8 {
@@ -112,6 +147,7 @@ pub struct LightStateSnapshot {
     pub spi_chip: u8,
     pub spi_pixels: u16,
     pub spi_order: u8,
+    pub music_sync: MusicSyncSnapshot,
 }
 
 impl LightStateSnapshot {
@@ -132,6 +168,7 @@ impl LightStateSnapshot {
             spi_chip: cfg.spi_chip,
             spi_pixels: cfg.spi_pixels,
             spi_order: cfg.spi_order,
+            music_sync: MusicSyncSnapshot::from_config(cfg.music_sync.clone()),
         }
     }
 }
@@ -254,6 +291,9 @@ struct DeviceEntry {
     last_error: Option<String>,
     state: LightStateSnapshot,
     writer: Option<WriterHandle>,
+    music_sync_active: bool,
+    music_engine: MusicSyncEngine,
+    pre_sync_brightness: Option<u8>,
 }
 
 impl DeviceEntry {
@@ -267,6 +307,7 @@ impl DeviceEntry {
             },
         );
         let state = LightStateSnapshot::from_config(&config, family);
+        let music_engine = MusicSyncEngine::new(config.music_sync.clone());
         Self {
             config,
             family,
@@ -276,6 +317,26 @@ impl DeviceEntry {
             last_error: None,
             state,
             writer: None,
+            music_sync_active: false,
+            music_engine,
+            pre_sync_brightness: None,
+        }
+    }
+
+    fn stop_music_sync_local(&mut self) {
+        self.music_sync_active = false;
+        self.music_engine.reset_stream();
+        self.state.music_sync.active = false;
+        self.state.music_sync.status = "off".to_string();
+        self.state.music_sync.error = None;
+        self.state.music_sync.level = 0;
+        self.state.music_sync.beat = false;
+        if self.state.active_kind == "musicSync" {
+            self.state.active_kind = if self.state.music_sync.config.mode == "effectModulate" {
+                "effect".to_string()
+            } else {
+                "color".to_string()
+            };
         }
     }
 
@@ -295,24 +356,75 @@ impl DeviceEntry {
     }
 }
 
+fn apply_music_sync_patch(cur: &SmartLightMusicSyncConfig, patch: MusicSyncPatch) -> SmartLightMusicSyncConfig {
+    let mut next = cur.clone();
+    if let Some(m) = patch.mode {
+        next.mode = m;
+    }
+    if let Some(c) = patch.primary_color {
+        next.primary_color = c;
+    }
+    if let Some(p) = patch.palette {
+        next.palette = p;
+    }
+    if let Some(v) = patch.floor_brightness {
+        next.floor_brightness = v;
+    }
+    if let Some(v) = patch.max_brightness {
+        next.max_brightness = v;
+    }
+    if let Some(v) = patch.sensitivity {
+        next.sensitivity = v;
+    }
+    if let Some(v) = patch.smoothing {
+        next.smoothing = v;
+    }
+    if let Some(v) = patch.beat_punch {
+        next.beat_punch = v;
+    }
+    if let Some(v) = patch.effect_mode {
+        next.effect_mode = Some(v);
+    }
+    if let Some(v) = patch.delay_ms {
+        next.delay_ms = v;
+    }
+    if let Some(v) = patch.auto_delay {
+        next.auto_delay = v;
+    }
+    if let Some(v) = patch.auto_pause_silence {
+        next.auto_pause_silence = v;
+    }
+    if let Some(v) = patch.app_filter {
+        next.app_filter = v;
+    }
+    SmartLightMusicSyncConfig::normalized(next)
+}
+
 struct ManagerState {
     enabled: bool,
     order: Vec<String>,
     devices: HashMap<String, DeviceEntry>,
+    tap_running: bool,
+    tap_app_filter: String,
+    tap_info: AudioTapInfo,
+    sync_task: Option<JoinHandle<()>>,
 }
 
 pub struct SmartLightsManager {
     transport: Arc<dyn BleTransport>,
+    audio_source: Arc<dyn AudioTapSource>,
     min_write_interval: Duration,
     post_connect_settle: Duration,
     inner: Arc<StdMutex<ManagerState>>,
     connect_lock: AsyncMutex<()>,
+    audio_lock: AsyncMutex<()>,
 }
 
 impl SmartLightsManager {
     pub fn new(initial_config: SmartDevicesConfig) -> Arc<Self> {
-        Self::with_transport(
+        Self::with_transport_and_audio(
             default_ble_transport(),
+            default_audio_source(),
             initial_config,
             DEFAULT_MIN_WRITE_INTERVAL,
             DEFAULT_POST_CONNECT_SETTLE,
@@ -321,6 +433,22 @@ impl SmartLightsManager {
 
     pub fn with_transport(
         transport: Arc<dyn BleTransport>,
+        initial_config: SmartDevicesConfig,
+        min_write_interval: Duration,
+        post_connect_settle: Duration,
+    ) -> Arc<Self> {
+        Self::with_transport_and_audio(
+            transport,
+            default_audio_source(),
+            initial_config,
+            min_write_interval,
+            post_connect_settle,
+        )
+    }
+
+    pub fn with_transport_and_audio(
+        transport: Arc<dyn BleTransport>,
+        audio_source: Arc<dyn AudioTapSource>,
         initial_config: SmartDevicesConfig,
         min_write_interval: Duration,
         post_connect_settle: Duration,
@@ -334,14 +462,20 @@ impl SmartLightsManager {
         }
         Arc::new(Self {
             transport,
+            audio_source,
             min_write_interval,
             post_connect_settle,
             inner: Arc::new(StdMutex::new(ManagerState {
                 enabled: normalized.enabled,
                 order,
                 devices,
+                tap_running: false,
+                tap_app_filter: String::new(),
+                tap_info: AudioTapInfo::default(),
+                sync_task: None,
             })),
             connect_lock: AsyncMutex::new(()),
+            audio_lock: AsyncMutex::new(()),
         })
     }
 
@@ -428,7 +562,17 @@ impl SmartLightsManager {
             .collect())
     }
 
-    pub async fn apply_config(&self, cfg: SmartDevicesConfig) {
+    pub async fn audio_status(&self) -> AudioTapInfo {
+        let src = Arc::clone(&self.audio_source);
+        let info = tokio::task::spawn_blocking(move || src.status())
+            .await
+            .unwrap_or_default();
+        let mut g = self.inner.lock().unwrap();
+        g.tap_info = info.clone();
+        info
+    }
+
+    pub async fn apply_config(self: &Arc<Self>, cfg: SmartDevicesConfig) {
         let normalized = SmartDevicesConfig::normalized(cfg);
         let mut to_disconnect: Vec<(String, Option<WriterHandle>)> = Vec::new();
         {
@@ -446,6 +590,7 @@ impl SmartLightsManager {
                         .peripheral_id
                         .eq_ignore_ascii_case(&light.peripheral_id);
                     if uuid_changed || !normalized.enabled {
+                        existing.stop_music_sync_local();
                         to_disconnect.push((
                             existing.config.peripheral_id.clone(),
                             existing.writer.take(),
@@ -463,6 +608,11 @@ impl SmartLightsManager {
                         existing.state.spi_chip = light.spi_chip;
                         existing.state.spi_pixels = light.spi_pixels;
                         existing.state.spi_order = light.spi_order;
+                        existing.music_engine.update_config(light.music_sync.clone());
+                        existing.state.music_sync.config = light.music_sync.clone();
+                        if !light.music_sync.enabled && existing.music_sync_active {
+                            existing.stop_music_sync_local();
+                        }
                         existing.config = light;
                         next_devices.insert(existing.config.id.clone(), existing);
                     }
@@ -472,6 +622,7 @@ impl SmartLightsManager {
             }
 
             for (_old_id, mut removed) in g.devices.drain() {
+                removed.stop_music_sync_local();
                 to_disconnect.push((removed.config.peripheral_id, removed.writer.take()));
             }
 
@@ -485,9 +636,10 @@ impl SmartLightsManager {
             }
             let _ = self.transport.disconnect(uuid).await;
         }
+        let _ = self.reconcile_audio_sync().await;
     }
 
-    pub async fn connect(&self, light_id: &str) -> Result<LightSnapshot, SmartLightError> {
+    pub async fn connect(self: &Arc<Self>, light_id: &str) -> Result<LightSnapshot, SmartLightError> {
         let _guard = self.connect_lock.lock().await;
         let (peripheral_id, family, already_connected) = {
             let mut g = self.inner.lock().unwrap();
@@ -574,7 +726,7 @@ impl SmartLightsManager {
             with_response,
         );
 
-        let snap = {
+        let (snap, should_start_sync) = {
             let mut g = self.inner.lock().unwrap();
             let Some(entry) = g.devices.get_mut(light_id) else {
                 writer.shutdown();
@@ -590,13 +742,35 @@ impl SmartLightsManager {
             entry.connecting = false;
             entry.write_without_response = info.write_without_response;
             entry.last_error = None;
-            entry.snapshot()
+            let auto_sync = entry.config.music_sync.enabled;
+            if auto_sync {
+                entry.music_sync_active = true;
+                entry.state.music_sync.active = true;
+                entry.state.music_sync.status = "running".to_string();
+                entry.state.active_kind = "musicSync".to_string();
+                entry.music_engine.reset_stream();
+            }
+            (entry.snapshot(), auto_sync)
         };
+
+        if should_start_sync {
+            if let Err(err) = self.reconcile_audio_sync().await {
+                let mut g = self.inner.lock().unwrap();
+                if let Some(entry) = g.devices.get_mut(light_id) {
+                    entry.stop_music_sync_local();
+                    entry.state.music_sync.status = "error".to_string();
+                    entry.state.music_sync.error = Some(err.to_string());
+                }
+            }
+            return self
+                .get_light(light_id)
+                .ok_or_else(|| SmartLightError::NotFound(light_id.to_string()));
+        }
 
         Ok(snap)
     }
 
-    pub async fn disconnect(&self, light_id: &str) -> Result<LightSnapshot, SmartLightError> {
+    pub async fn disconnect(self: &Arc<Self>, light_id: &str) -> Result<LightSnapshot, SmartLightError> {
         let (peripheral_id, writer) = {
             let mut g = self.inner.lock().unwrap();
             let Some(entry) = g.devices.get_mut(light_id) else {
@@ -604,6 +778,7 @@ impl SmartLightsManager {
             };
             entry.connected = false;
             entry.connecting = false;
+            entry.stop_music_sync_local();
             (entry.config.peripheral_id.clone(), entry.writer.take())
         };
 
@@ -611,13 +786,14 @@ impl SmartLightsManager {
             w.shutdown();
         }
         let _ = self.transport.disconnect(peripheral_id).await;
+        let _ = self.reconcile_audio_sync().await;
 
         self.get_light(light_id)
             .ok_or_else(|| SmartLightError::NotFound(light_id.to_string()))
     }
 
     pub async fn send_command(
-        &self,
+        self: &Arc<Self>,
         light_id: &str,
         cmd: LightCommand,
     ) -> Result<LightSnapshot, SmartLightError> {
@@ -638,78 +814,114 @@ impl SmartLightsManager {
         }
 
         enum Enqueued {
-            Discrete(oneshot::Receiver<Result<(), String>>),
+            None,
+            Discrete(Vec<oneshot::Receiver<Result<(), String>>>),
             Coalesced,
         }
 
-        let (enqueued, snapshot) = {
+        let (enqueued, need_audio_reconcile, starting_sync, snapshot) = {
             let mut g = self.inner.lock().unwrap();
             let Some(entry) = g.devices.get_mut(light_id) else {
                 return Err(SmartLightError::NotFound(light_id.to_string()));
             };
             let fam = entry.family;
             let mut coalesce_slot: Option<CoalesceSlot> = None;
-            let frame: [u8; 9] = match cmd {
+            let mut discrete_frames: Vec<[u8; 9]> = Vec::new();
+            let mut need_reconcile = false;
+            let mut starting_sync = false;
+
+            match cmd {
                 LightCommand::Power { on } => {
                     entry.state.power = on;
-                    encode_power(fam, on, 0)
+                    if !on && entry.music_sync_active {
+                        entry.stop_music_sync_local();
+                        need_reconcile = true;
+                    }
+                    discrete_frames.push(encode_power(fam, on, 0));
                 }
                 LightCommand::Toggle => {
                     let next = !entry.state.power;
                     entry.state.power = next;
-                    encode_power(fam, next, 0)
+                    if !next && entry.music_sync_active {
+                        entry.stop_music_sync_local();
+                        need_reconcile = true;
+                    }
+                    discrete_frames.push(encode_power(fam, next, 0));
                 }
                 LightCommand::Color { r, g: gr, b, w } => {
+                    if entry.music_sync_active {
+                        entry.stop_music_sync_local();
+                        need_reconcile = true;
+                    }
                     entry.state.power = true;
                     entry.state.r = r;
                     entry.state.g = gr;
                     entry.state.b = b;
                     entry.state.active_kind = "color".to_string();
                     coalesce_slot = Some(CoalesceSlot::Rgb);
-                    encode_rgb(fam, r, gr, b, w, 0)
+                    discrete_frames.push(encode_rgb(fam, r, gr, b, w, 0));
                 }
                 LightCommand::Brightness { value } => {
                     let val = value.min(100);
                     entry.state.brightness = val;
                     coalesce_slot = Some(CoalesceSlot::Brightness);
-                    encode_brightness(fam, val, entry.state.active_kind == "mic", 0)
+                    discrete_frames.push(encode_brightness(
+                        fam,
+                        val,
+                        entry.state.active_kind == "mic"
+                            || (entry.music_sync_active
+                                && entry.state.music_sync.config.mode == "effectModulate"),
+                        0,
+                    ));
                 }
                 LightCommand::White { warm, cool } => {
+                    if entry.music_sync_active {
+                        entry.stop_music_sync_local();
+                        need_reconcile = true;
+                    }
                     entry.state.power = true;
                     entry.state.active_kind = "white".to_string();
-                    encode_white(fam, warm, cool)
+                    discrete_frames.push(encode_white(fam, warm, cool));
                 }
                 LightCommand::Mode { mode } => {
+                    if entry.music_sync_active {
+                        entry.stop_music_sync_local();
+                        need_reconcile = true;
+                    }
                     entry.state.power = true;
                     entry.state.mode = mode;
                     entry.state.active_kind = "effect".to_string();
-                    encode_mode(fam, mode, 0)
+                    discrete_frames.push(encode_mode(fam, mode, 0));
                 }
                 LightCommand::Speed { value } => {
                     let spd = value.clamp(1, 100);
                     entry.state.speed = spd;
                     coalesce_slot = Some(CoalesceSlot::Speed);
-                    encode_speed(fam, spd, false, 0)
+                    discrete_frames.push(encode_speed(fam, spd, false, 0));
                 }
                 LightCommand::Direction { reverse } => {
                     entry.state.reverse = reverse;
-                    encode_direction(fam, reverse)
+                    discrete_frames.push(encode_direction(fam, reverse));
                 }
                 LightCommand::PlayPause { playing } => {
                     entry.state.playing = playing;
-                    encode_play_pause(fam, playing)
+                    discrete_frames.push(encode_play_pause(fam, playing));
                 }
                 LightCommand::MicMode { mode } => {
+                    if entry.music_sync_active {
+                        entry.stop_music_sync_local();
+                        need_reconcile = true;
+                    }
                     entry.state.power = true;
                     entry.state.mic_mode = mode;
                     entry.state.active_kind = "mic".to_string();
-                    encode_mic_mode(fam, mode, 0)
+                    discrete_frames.push(encode_mic_mode(fam, mode, 0));
                 }
                 LightCommand::MicSensitivity { value } => {
                     let sens = value.clamp(1, 100);
                     entry.state.mic_sensitivity = sens;
                     coalesce_slot = Some(CoalesceSlot::MicSensitivity);
-                    encode_mic_sensitivity(fam, sens)
+                    discrete_frames.push(encode_mic_sensitivity(fam, sens));
                 }
                 LightCommand::Spi {
                     pixels,
@@ -722,40 +934,146 @@ impl SmartLightsManager {
                     entry.state.spi_pixels = p;
                     entry.state.spi_order = o;
                     entry.state.spi_chip = c;
-                    encode_spi_config(fam, p, o, c)
+                    discrete_frames.push(encode_spi_config(fam, p, o, c));
                 }
-            };
+                LightCommand::MusicSyncStart { patch } => {
+                    let mut next_cfg = apply_music_sync_patch(&entry.config.music_sync, patch);
+                    next_cfg.enabled = true;
+                    entry.config.music_sync = next_cfg.clone();
+                    entry.state.music_sync.config = next_cfg.clone();
+                    entry.music_engine.update_config(next_cfg.clone());
+                    entry.music_engine.reset_stream();
+
+                    if !entry.state.power {
+                        entry.state.power = true;
+                        discrete_frames.push(encode_power(fam, true, 0));
+                    }
+                    if next_cfg.mode == "effectModulate" {
+                        let target_mode = next_cfg.effect_mode.unwrap_or(entry.state.mode);
+                        if entry.state.active_kind != "effect" || entry.state.mode != target_mode {
+                            entry.state.mode = target_mode;
+                            discrete_frames.push(encode_mode(fam, target_mode, 0));
+                        }
+                    } else if entry.state.brightness != 100 {
+                        if entry.pre_sync_brightness.is_none() {
+                            entry.pre_sync_brightness = Some(entry.state.brightness);
+                        }
+                        entry.state.brightness = 100;
+                        discrete_frames.push(encode_brightness(fam, 100, false, 0));
+                    }
+                    entry.state.active_kind = "musicSync".to_string();
+                    entry.music_sync_active = true;
+                    entry.state.music_sync.active = true;
+                    entry.state.music_sync.status = "running".to_string();
+                    entry.state.music_sync.error = None;
+                    need_reconcile = true;
+                    starting_sync = true;
+                }
+                LightCommand::MusicSyncStop => {
+                    let was_effect = entry.state.music_sync.config.mode == "effectModulate";
+                    entry.config.music_sync.enabled = false;
+                    entry.state.music_sync.config.enabled = false;
+                    entry.stop_music_sync_local();
+                    if !was_effect {
+                        if let Some(prev_b) = entry.pre_sync_brightness.take()
+                            && prev_b != entry.state.brightness
+                        {
+                            entry.state.brightness = prev_b;
+                            discrete_frames.push(encode_brightness(fam, prev_b, false, 0));
+                        }
+                    } else {
+                        entry.pre_sync_brightness = None;
+                    }
+                    need_reconcile = true;
+                }
+                LightCommand::MusicSyncConfig { patch } => {
+                    let prev_filter = entry.config.music_sync.app_filter.clone();
+                    let prev_mode = entry.config.music_sync.mode.clone();
+                    let mut next_cfg = apply_music_sync_patch(&entry.config.music_sync, patch);
+                    next_cfg.enabled = entry.music_sync_active;
+                    entry.config.music_sync = next_cfg.clone();
+                    entry.state.music_sync.config = next_cfg.clone();
+                    entry.music_engine.update_config(next_cfg.clone());
+                    if entry.music_sync_active {
+                        if next_cfg.mode == "effectModulate" {
+                            let target_mode = next_cfg.effect_mode.unwrap_or(entry.state.mode);
+                            if prev_mode != "effectModulate" || target_mode != entry.state.mode {
+                                entry.state.mode = target_mode;
+                                discrete_frames.push(encode_mode(fam, target_mode, 0));
+                            }
+                        } else if next_cfg.mode != "effectModulate"
+                            && prev_mode == "effectModulate"
+                            && entry.state.brightness != 100
+                        {
+                            entry.state.brightness = 100;
+                            discrete_frames.push(encode_brightness(fam, 100, false, 0));
+                        }
+                        if next_cfg.app_filter != prev_filter {
+                            need_reconcile = true;
+                        }
+                    }
+                }
+            }
 
             let Some(writer) = entry.writer.as_ref() else {
                 return Err(SmartLightError::Ble("Light is not connected".to_string()));
             };
 
             let enq = if let Some(slot) = coalesce_slot {
-                writer.queue.lock().unwrap().push_coalesced(slot, frame);
-                writer.notify.notify_one();
+                if let Some(frame) = discrete_frames.into_iter().next() {
+                    writer.queue.lock().unwrap().push_coalesced(slot, frame);
+                    writer.notify.notify_one();
+                }
                 Enqueued::Coalesced
-            } else {
-                let (tx, rx) = oneshot::channel();
-                writer
-                    .queue
-                    .lock()
-                    .unwrap()
-                    .discrete
-                    .push_back(DiscreteItem { frame, ack: tx });
+            } else if !discrete_frames.is_empty() {
+                let mut rxs = Vec::with_capacity(discrete_frames.len());
+                {
+                    let mut q = writer.queue.lock().unwrap();
+                    for frame in discrete_frames {
+                        let (tx, rx) = oneshot::channel();
+                        q.discrete.push_back(DiscreteItem { frame, ack: tx });
+                        rxs.push(rx);
+                    }
+                }
                 writer.notify.notify_one();
-                Enqueued::Discrete(rx)
+                Enqueued::Discrete(rxs)
+            } else {
+                Enqueued::None
             };
 
-            (enq, entry.snapshot())
+            (enq, need_reconcile, starting_sync, entry.snapshot())
         };
 
-        if let Enqueued::Discrete(rx) = enqueued {
-            match tokio::time::timeout(Duration::from_secs(6), rx).await {
-                Ok(Ok(Ok(()))) => {}
-                Ok(Ok(Err(err))) => return Err(SmartLightError::Ble(err)),
-                Ok(Err(_)) => return Err(SmartLightError::Ble("Light disconnected".to_string())),
-                Err(_) => return Err(SmartLightError::Ble("BLE command timed out".to_string())),
+        if let Enqueued::Discrete(rxs) = enqueued {
+            for rx in rxs {
+                match tokio::time::timeout(Duration::from_secs(6), rx).await {
+                    Ok(Ok(Ok(()))) => {}
+                    Ok(Ok(Err(err))) => return Err(SmartLightError::Ble(err)),
+                    Ok(Err(_)) => return Err(SmartLightError::Ble("Light disconnected".to_string())),
+                    Err(_) => return Err(SmartLightError::Ble("BLE command timed out".to_string())),
+                }
             }
+        }
+
+        if need_audio_reconcile {
+            if let Err(err) = self.reconcile_audio_sync().await
+                && starting_sync
+            {
+                {
+                    let mut g = self.inner.lock().unwrap();
+                    if let Some(entry) = g.devices.get_mut(light_id) {
+                        entry.stop_music_sync_local();
+                        entry.config.music_sync.enabled = false;
+                        entry.state.music_sync.config.enabled = false;
+                        entry.state.music_sync.status = "error".to_string();
+                        entry.state.music_sync.error = Some(err.to_string());
+                    }
+                }
+                return Err(err);
+            }
+            return self
+                .get_light(light_id)
+                .ok_or_else(|| SmartLightError::NotFound(light_id.to_string()));
         }
 
         Ok(snapshot)
@@ -779,18 +1097,220 @@ impl SmartLightsManager {
         }
     }
 
-    pub async fn shutdown(&self) {
-        let writers: Vec<WriterHandle> = {
+    async fn reconcile_audio_sync(self: &Arc<Self>) -> Result<(), SmartLightError> {
+        let _guard = self.audio_lock.lock().await;
+        let (desired_filter, cur_running, cur_filter, existing_task) = {
             let mut g = self.inner.lock().unwrap();
-            g.devices
+            let active_filter = if g.enabled {
+                g.order
+                    .iter()
+                    .filter_map(|id| g.devices.get(id))
+                    .find(|d| d.connected && d.writer.is_some() && d.music_sync_active)
+                    .map(|d| d.config.music_sync.app_filter.clone())
+            } else {
+                None
+            };
+            let task = if active_filter.is_none() {
+                g.sync_task.take()
+            } else {
+                None
+            };
+            (active_filter, g.tap_running, g.tap_app_filter.clone(), task)
+        };
+
+        if let Some(t) = existing_task {
+            t.abort();
+        }
+
+        let Some(filter) = desired_filter else {
+            if cur_running {
+                let src = Arc::clone(&self.audio_source);
+                let _ = tokio::task::spawn_blocking(move || src.stop()).await;
+                let mut g = self.inner.lock().unwrap();
+                g.tap_running = false;
+                g.tap_app_filter.clear();
+            }
+            return Ok(());
+        };
+
+        if !cur_running || cur_filter != filter {
+            let src = Arc::clone(&self.audio_source);
+            let f_clone = filter.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let arg = if f_clone.is_empty() {
+                    None
+                } else {
+                    Some(f_clone.as_str())
+                };
+                src.start(arg)
+            })
+            .await
+            .map_err(|e| SmartLightError::Audio(e.to_string()))?;
+
+            match res {
+                Ok(info) => {
+                    let mut g = self.inner.lock().unwrap();
+                    g.tap_running = true;
+                    g.tap_app_filter = filter;
+                    g.tap_info = info.clone();
+                    for d in g.devices.values_mut() {
+                        if d.music_sync_active {
+                            d.state.music_sync.recommended_delay_ms = info.recommended_delay_ms;
+                            d.state.music_sync.output_transport = info.output_transport.clone();
+                            d.state.music_sync.effective_delay_ms = if d.config.music_sync.auto_delay {
+                                info.recommended_delay_ms.min(500) as u16
+                            } else {
+                                d.config.music_sync.delay_ms
+                            };
+                        }
+                    }
+                }
+                Err(err) => {
+                    let mut g = self.inner.lock().unwrap();
+                    g.tap_running = false;
+                    g.tap_app_filter.clear();
+                    return Err(SmartLightError::Audio(err));
+                }
+            }
+        }
+
+        let mut g = self.inner.lock().unwrap();
+        let need_spawn = g.sync_task.as_ref().is_none_or(|t| t.is_finished());
+        if need_spawn {
+            g.sync_task = Some(self.spawn_sync_worker());
+        }
+        Ok(())
+    }
+
+    fn spawn_sync_worker(self: &Arc<Self>) -> JoinHandle<()> {
+        let mgr = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut dsp = AudioDspAnalyzer::new();
+            let mut sample_buf = vec![0.0f32; 8192];
+            let mut tick = tokio::time::interval(DEFAULT_SYNC_TICK_INTERVAL);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut status_counter: u32 = 0;
+            let mut tap_info = { mgr.inner.lock().unwrap().tap_info.clone() };
+
+            loop {
+                tick.tick().await;
+                status_counter = status_counter.wrapping_add(1);
+                if status_counter.is_multiple_of(36) {
+                    let src = Arc::clone(&mgr.audio_source);
+                    if let Ok(info) = tokio::task::spawn_blocking(move || src.status()).await {
+                        tap_info = info;
+                    }
+                }
+
+                let (n, rate_hz) = mgr.audio_source.drain_samples(&mut sample_buf);
+                let analysis = dsp.feed_samples(
+                    &sample_buf[..n],
+                    rate_hz,
+                    100,
+                    DEFAULT_SYNC_TICK_INTERVAL.as_millis() as u64,
+                );
+                let now = Instant::now();
+
+                let mut any_active = false;
+                {
+                    let mut g = mgr.inner.lock().unwrap();
+                    if !g.enabled {
+                        break;
+                    }
+                    g.tap_info = tap_info.clone();
+                    for entry in g.devices.values_mut() {
+                        if !entry.connected || !entry.music_sync_active || entry.writer.is_none() {
+                            continue;
+                        }
+                        any_active = true;
+                        let effective_delay_ms = if entry.config.music_sync.auto_delay {
+                            tap_info.recommended_delay_ms.min(500) as u16
+                        } else {
+                            entry.config.music_sync.delay_ms
+                        };
+                        let maybe_frame = entry.music_engine.step(analysis, now, effective_delay_ms);
+                        entry.state.music_sync.active = true;
+                        entry.state.music_sync.effective_delay_ms = effective_delay_ms;
+                        entry.state.music_sync.recommended_delay_ms = tap_info.recommended_delay_ms;
+                        entry.state.music_sync.output_transport = tap_info.output_transport.clone();
+                        entry.state.music_sync.level = entry.music_engine.last_level_pct;
+                        entry.state.music_sync.beat = entry.music_engine.last_beat;
+                        entry.state.music_sync.status = if !tap_info.supported {
+                            "unsupported".to_string()
+                        } else if tap_info.permission == "denied" {
+                            "permissionDenied".to_string()
+                        } else if tap_info.silent_suspected {
+                            "permissionOrSilent".to_string()
+                        } else if analysis.is_silent {
+                            "waitingForAudio".to_string()
+                        } else {
+                            "running".to_string()
+                        };
+
+                        if let Some(frame) = maybe_frame {
+                            let fam = entry.family;
+                            if let Some(writer) = entry.writer.as_ref() {
+                                match frame {
+                                    SyncOutputFrame::Rgb(r, g_ch, b) => {
+                                        entry.state.r = r;
+                                        entry.state.g = g_ch;
+                                        entry.state.b = b;
+                                        let pkt = encode_rgb(fam, r, g_ch, b, 0xFF, 0);
+                                        writer.queue.lock().unwrap().push_coalesced(CoalesceSlot::Rgb, pkt);
+                                        writer.notify.notify_one();
+                                    }
+                                    SyncOutputFrame::Brightness(pct) => {
+                                        entry.state.brightness = pct;
+                                        let pkt = encode_brightness(fam, pct, true, 0);
+                                        writer.queue.lock().unwrap().push_coalesced(CoalesceSlot::Brightness, pkt);
+                                        writer.notify.notify_one();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !any_active {
+                    break;
+                }
+            }
+
+            let src = Arc::clone(&mgr.audio_source);
+            let _ = tokio::task::spawn_blocking(move || src.stop()).await;
+            let mut g = mgr.inner.lock().unwrap();
+            g.tap_running = false;
+            g.tap_app_filter.clear();
+            g.sync_task = None;
+        })
+    }
+
+    pub async fn shutdown(&self) {
+        let (writers, sync_task, was_running) = {
+            let mut g = self.inner.lock().unwrap();
+            let was_running = g.tap_running;
+            g.tap_running = false;
+            g.tap_app_filter.clear();
+            let sync_task = g.sync_task.take();
+            let writers = g
+                .devices
                 .values_mut()
                 .filter_map(|d| {
+                    d.stop_music_sync_local();
                     d.connected = false;
                     d.connecting = false;
                     d.writer.take()
                 })
-                .collect()
+                .collect::<Vec<WriterHandle>>();
+            (writers, sync_task, was_running)
         };
+        if let Some(t) = sync_task {
+            t.abort();
+        }
+        if was_running {
+            let src = Arc::clone(&self.audio_source);
+            let _ = tokio::task::spawn_blocking(move || src.stop()).await;
+        }
         for w in writers {
             w.shutdown();
         }
@@ -918,6 +1438,7 @@ impl SmartLightsManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::smart_lights::audio_source::MockAudioTapSource;
     use crate::smart_lights::transport::MockBleTransport;
 
     fn sample_config(enabled: bool) -> SmartDevicesConfig {
@@ -933,6 +1454,7 @@ mod tests {
                 spi_chip: 1,
                 spi_pixels: 300,
                 spi_order: 1,
+                music_sync: SmartLightMusicSyncConfig::default(),
             }],
         }
     }
@@ -1026,5 +1548,116 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err, SmartLightError::Disabled);
+    }
+
+    #[tokio::test]
+    async fn music_sync_streams_user_colors_and_preempts_on_manual_color() {
+        let mock_ble = MockBleTransport::new();
+        let mock_audio = MockAudioTapSource::new();
+        mock_audio.set_bluetooth_hint(0);
+        let mgr = SmartLightsManager::with_transport_and_audio(
+            mock_ble.clone(),
+            mock_audio.clone(),
+            sample_config(true),
+            Duration::from_millis(5),
+            Duration::from_millis(0),
+        );
+
+        let snap = mgr
+            .send_command(
+                "desk-strip",
+                LightCommand::MusicSyncStart {
+                    patch: MusicSyncPatch {
+                        mode: Some("pulse".to_string()),
+                        primary_color: Some("#00ff88".to_string()),
+                        floor_brightness: Some(15),
+                        max_brightness: Some(100),
+                        smoothing: Some(0),
+                        ..Default::default()
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        assert!(snap.state.power);
+        assert!(snap.state.music_sync.active);
+        assert_eq!(snap.state.music_sync.config.mode, "pulse");
+        assert_eq!(snap.state.music_sync.config.primary_color, "#00ff88");
+        assert_eq!(mock_audio.counts(), (1, 0, true));
+
+        // Feed an energetic 80Hz kick waveform and let the sync worker tick
+        let kick: Vec<f32> = (0..2048)
+            .map(|i| 0.85 * (2.0 * std::f32::consts::PI * 80.0 * (i as f32) / 48_000.0).sin())
+            .collect();
+        mock_audio.push_samples(&kick);
+        tokio::time::sleep(Duration::from_millis(90)).await;
+        mgr.flush("desk-strip").await;
+
+        let writes = mock_ble.recorded_writes();
+        assert!(
+            writes
+                .iter()
+                .any(|w| w.1[0] == 0x7B && w.1[2] == 0x07 && w.1[3] == 0 && (w.1[4] > 0 || w.1[5] > 0)),
+            "expected reactive RGB frame using #00ff88, got {:?}",
+            writes
+        );
+
+        // Sending a manual color must stop Music Sync and stop the shared audio tap.
+        let after = mgr
+            .send_command(
+                "desk-strip",
+                LightCommand::Color {
+                    r: 255,
+                    g: 0,
+                    b: 0,
+                    w: 255,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!after.state.music_sync.active);
+        assert_eq!(after.state.active_kind, "color");
+        assert_eq!(mock_audio.counts(), (1, 1, false));
+
+        mgr.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn music_sync_auto_delay_tracks_bluetooth_recommendation() {
+        let mock_ble = MockBleTransport::new();
+        let mock_audio = MockAudioTapSource::new();
+        mock_audio.set_bluetooth_hint(175);
+        let mgr = SmartLightsManager::with_transport_and_audio(
+            mock_ble,
+            mock_audio.clone(),
+            sample_config(true),
+            Duration::from_millis(5),
+            Duration::from_millis(0),
+        );
+
+        let snap = mgr
+            .send_command(
+                "desk-strip",
+                LightCommand::MusicSyncStart {
+                    patch: MusicSyncPatch {
+                        auto_delay: Some(true),
+                        ..Default::default()
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(snap.state.music_sync.recommended_delay_ms, 175);
+        assert_eq!(snap.state.music_sync.effective_delay_ms, 175);
+        assert_eq!(snap.state.music_sync.output_transport, "bluetooth");
+
+        let stopped = mgr
+            .send_command("desk-strip", LightCommand::MusicSyncStop)
+            .await
+            .unwrap();
+        assert!(!stopped.state.music_sync.active);
+        assert!(!mock_audio.counts().2);
+
+        mgr.shutdown().await;
     }
 }

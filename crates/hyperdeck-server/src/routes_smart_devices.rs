@@ -6,9 +6,9 @@ use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use hyperdeck_core::config::AgentConfig;
+use hyperdeck_core::config::{AgentConfig, normalize_hex_color};
 use hyperdeck_core::paths::now_unix_ms;
-use hyperdeck_extras::smart_lights::{LightCommand, SmartLightError};
+use hyperdeck_extras::smart_lights::{LightCommand, MusicSyncPatch, SmartLightError};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -62,8 +62,14 @@ fn map_error(err: SmartLightError) -> Response {
         SmartLightError::NotFound(_) => StatusCode::NOT_FOUND,
         SmartLightError::InvalidCommand(_) => StatusCode::BAD_REQUEST,
         SmartLightError::Ble(_) => StatusCode::BAD_GATEWAY,
+        SmartLightError::Audio(_) => StatusCode::CONFLICT,
     };
     (status, Json(json!({ "ok": false, "error": err.to_string() }))).into_response()
+}
+
+pub async fn get_audio_status(State(state): State<AppState>) -> Response {
+    let audio = state.smart_lights.audio_status().await;
+    Json(audio).into_response()
 }
 
 #[derive(Deserialize)]
@@ -205,6 +211,65 @@ fn parse_u16_param(q: &HashMap<String, String>, key: &str) -> Result<u16, SmartL
         .map_err(|_| SmartLightError::InvalidCommand(format!("Invalid u16 '{key}': {raw}")))
 }
 
+fn parse_music_sync_patch(q: &HashMap<String, String>) -> Result<MusicSyncPatch, SmartLightError> {
+    let mut patch = MusicSyncPatch::default();
+    if let Some(m) = q.get("mode").or_else(|| q.get("style")) {
+        let trimmed = m.trim();
+        if !trimmed.is_empty() {
+            patch.mode = Some(trimmed.to_string());
+        }
+    }
+    if let Some(c) = q.get("primaryColor") {
+        let norm = normalize_hex_color(c).ok_or_else(|| {
+            SmartLightError::InvalidCommand(format!("Invalid hex color 'primaryColor': {c}"))
+        })?;
+        patch.primary_color = Some(norm);
+    }
+    if let Some(raw_pal) = q.get("palette") {
+        let mut cols = Vec::new();
+        for item in raw_pal.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let norm = normalize_hex_color(item).ok_or_else(|| {
+                SmartLightError::InvalidCommand(format!("Invalid hex color in 'palette': {item}"))
+            })?;
+            cols.push(norm);
+        }
+        if !cols.is_empty() {
+            patch.palette = Some(cols);
+        }
+    }
+    if q.contains_key("floorBrightness") {
+        patch.floor_brightness = Some(parse_u8_param(q, "floorBrightness")?);
+    }
+    if q.contains_key("maxBrightness") {
+        patch.max_brightness = Some(parse_u8_param(q, "maxBrightness")?);
+    }
+    if q.contains_key("sensitivity") {
+        patch.sensitivity = Some(parse_u8_param(q, "sensitivity")?);
+    }
+    if q.contains_key("smoothing") {
+        patch.smoothing = Some(parse_u8_param(q, "smoothing")?);
+    }
+    if q.contains_key("beatPunch") {
+        patch.beat_punch = Some(parse_u8_param(q, "beatPunch")?);
+    }
+    if q.contains_key("effectMode") {
+        patch.effect_mode = Some(parse_u8_param(q, "effectMode")?);
+    }
+    if q.contains_key("delayMs") {
+        patch.delay_ms = Some(parse_u16_param(q, "delayMs")?);
+    }
+    if q.contains_key("autoDelay") {
+        patch.auto_delay = Some(parse_bool_param(q, "autoDelay")?);
+    }
+    if q.contains_key("autoPauseSilence") {
+        patch.auto_pause_silence = Some(parse_bool_param(q, "autoPauseSilence")?);
+    }
+    if let Some(app) = q.get("appFilter") {
+        patch.app_filter = Some(app.trim().to_string());
+    }
+    Ok(patch)
+}
+
 fn command_from_query(q: &HashMap<String, String>) -> Result<LightCommand, SmartLightError> {
     let action = q
         .get("action")
@@ -255,6 +320,13 @@ fn command_from_query(q: &HashMap<String, String>) -> Result<LightCommand, Smart
             pixels: parse_u16_param(q, "pixels")?,
             order: parse_u8_param(q, "order")?,
             chip: parse_u8_param(q, "chip")?,
+        }),
+        "musicSyncStart" => Ok(LightCommand::MusicSyncStart {
+            patch: parse_music_sync_patch(q)?,
+        }),
+        "musicSyncStop" => Ok(LightCommand::MusicSyncStop),
+        "musicSyncConfig" => Ok(LightCommand::MusicSyncConfig {
+            patch: parse_music_sync_patch(q)?,
         }),
         other => Err(SmartLightError::InvalidCommand(format!(
             "Unknown light action: {other}"
