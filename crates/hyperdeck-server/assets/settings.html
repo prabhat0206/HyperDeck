@@ -5070,9 +5070,18 @@ function updateSmartLiveUi() {
     pwrBtn.textContent = st.power ? `${t('s.smart.power')}: ${t('s.smart.powerOn')}` : `${t('s.smart.power')}: ${t('s.smart.powerOff')}`;
     pwrBtn.classList.toggle('primary', !!st.power);
   }
+  const liveMs = st.musicSync || {};
+  const isSingleMs = liveMs.active && (liveMs.config?.mode === 'pulse' || liveMs.config?.mode === 'singleDynamic' || liveMs.config?.mode === 'singleFlash');
+  const deckHex = isSingleMs && liveMs.config?.primaryColor
+    ? liveMs.config.primaryColor.toLowerCase()
+    : smartRgbHex(st.r, st.g, st.b).toLowerCase();
   const colorInput = deck.querySelector('#smartDeckColor');
   if (colorInput && !smartDragging.has('color') && document.activeElement !== colorInput) {
-    colorInput.value = smartRgbHex(st.r, st.g, st.b);
+    colorInput.value = deckHex;
+  }
+  const swatchMatch = liveMs.active ? (isSingleMs ? deckHex : '') : (st.activeKind === 'color' ? deckHex : '');
+  for (const swBtn of deck.querySelectorAll('.smart-deck-swatches button')) {
+    swBtn.classList.toggle('on', !!swatchMatch && (swBtn.dataset.hex || '').toLowerCase() === swatchMatch);
   }
   const bri = deck.querySelector('#smartDeckBrightness');
   const briOut = deck.querySelector('#smartDeckBrightnessOut');
@@ -5102,7 +5111,6 @@ function updateSmartLiveUi() {
     micSens.value = String(st.micSensitivity ?? 60);
     if (micSensOut) micSensOut.textContent = `${micSens.value}%`;
   }
-  const liveMs = st.musicSync || {};
   const msBtn = deck.querySelector('#smartMusicToggleBtn');
   if (msBtn) {
     msBtn.textContent = liveMs.active ? t('s.smart.musicSyncStop') : t('s.smart.musicSyncStart');
@@ -5235,6 +5243,28 @@ async function renderSmartControlDeck() {
     onclick: () => smartSendCommand(light.id, { action: 'toggle' }),
   }, `${t('s.smart.power')}: ${st.power ? t('s.smart.powerOn') : t('s.smart.powerOff')}`);
 
+  const ms = smartMusicConfigOf(light);
+  const isSingleMusicMode = (m) => m === 'pulse' || m === 'singleDynamic' || m === 'singleFlash';
+  const isLiveMusicSync = () => !!smartLiveLights.find((x) => x.id === light.id)?.state?.musicSync?.active;
+  const applyDeckColorToMusic = (hex, immediate) => {
+    const liveMode = smartLiveLights.find((x) => x.id === light.id)?.state?.musicSync?.config?.mode || ms.mode;
+    const nextMode = isSingleMusicMode(liveMode) ? liveMode : 'singleDynamic';
+    ms.primaryColor = hex;
+    ms.mode = nextMode;
+    const pIn = $('smartMusicPrimary');
+    if (pIn) pIn.value = hex;
+    const mSel = $('smartMusicModeSel');
+    if (mSel) mSel.value = nextMode;
+    const eRow = $('smartMusicEffectRow');
+    if (eRow) eRow.hidden = nextMode !== 'effectModulate';
+    changed();
+    if (immediate) {
+      smartSendCommand(light.id, { action: 'musicSyncConfig', primaryColor: hex, mode: nextMode });
+    } else {
+      smartSendThrottled(light.id, 'musicColor', { action: 'musicSyncConfig', primaryColor: hex, mode: nextMode }, false);
+    }
+  };
+
   const colorInput = h('input', {
     type: 'color',
     id: 'smartDeckColor',
@@ -5243,11 +5273,19 @@ async function renderSmartControlDeck() {
     onpointerup: () => smartDragging.delete('color'),
     onpointercancel: () => smartDragging.delete('color'),
     oninput: (e) => {
+      if (isLiveMusicSync()) {
+        applyDeckColorToMusic(e.target.value, false);
+        return;
+      }
       const rgb = smartHexToRgb(e.target.value);
       smartSendThrottled(light.id, 'color', { action: 'color', ...rgb, w: 255 }, false);
     },
     onchange: (e) => {
       smartDragging.delete('color');
+      if (isLiveMusicSync()) {
+        applyDeckColorToMusic(e.target.value, true);
+        return;
+      }
       const rgb = smartHexToRgb(e.target.value);
       smartSendThrottled(light.id, 'color', { action: 'color', ...rgb, w: 255 }, true);
     },
@@ -5256,9 +5294,14 @@ async function renderSmartControlDeck() {
   const swatches = h('div', { class: 'smart-deck-swatches' }, ...SMART_SWATCHES.map((hex) => h('button', {
     type: 'button',
     title: hex,
+    'data-hex': hex,
     style: { background: hex },
     onclick: () => {
       colorInput.value = hex;
+      if (isLiveMusicSync()) {
+        applyDeckColorToMusic(hex, true);
+        return;
+      }
       const rgb = smartHexToRgb(hex);
       smartSendCommand(light.id, { action: 'color', ...rgb, w: 255 });
     },
@@ -5352,7 +5395,6 @@ async function renderSmartControlDeck() {
   }
 
   // Mac Music Sync builder (persists user color/style preferences and pushes live updates when syncing)
-  const ms = smartMusicConfigOf(light);
   const liveMs = st.musicSync || {};
   const pushMusicLive = (immediate = false) => {
     changed();
