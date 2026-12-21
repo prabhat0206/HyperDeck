@@ -22,6 +22,7 @@ import './widgets/lyrics.js';
 import './widgets/prayer-times.js';
 import './widgets/slack.js';
 import './widgets/voice.js';
+import './widgets/smart-light.js';
 
 // HyperDeck desk panel. Pages are grids of widgets, designed in the agent's settings page.
 // A phone is 12 × 6. A tablet keeps the 12 columns and adds rows, so the page holds more widgets.

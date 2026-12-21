@@ -676,6 +676,16 @@ pub fn is_pairing_claim(method: &str, path: &str) -> bool {
     method == "POST" && path == "/api/pair/claim"
 }
 
+pub fn is_smart_light_command_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/api/smart-devices/lights/") else {
+        return false;
+    };
+    let Some(id) = rest.strip_suffix("/command") else {
+        return false;
+    };
+    !id.is_empty() && !id.contains('/') && id != "." && id != ".."
+}
+
 pub fn allowed_over_lan(path: &str) -> bool {
     path == "/api/controls/spotify/state"
         || path_starts_with_segment(path, "/api/controls/spotify/action")
@@ -703,6 +713,9 @@ pub fn allowed_over_lan(path: &str) -> bool {
         || path == "/api/llamaswap"
         || path == "/api/mqtt/status"
         || path_starts_with_segment(path, "/api/mqtt/action")
+        || path == "/api/smart-devices/lights"
+        || path == "/api/smart-devices/modes"
+        || is_smart_light_command_path(path)
         || path_starts_with_segment(path, "/api/work")
         || path_starts_with_segment(path, "/api/procs")
         || path_starts_with_segment(path, "/api/run")
@@ -1032,5 +1045,21 @@ mod tests {
             UsbLink::parse_key("Row: 0 key=B2856MsuyZqtEspwd_JLUTI1wMfCaORtNxZ5gH9To2Q\n").as_deref(),
             Some("B2856MsuyZqtEspwd_JLUTI1wMfCaORtNxZ5gH9To2Q")
         );
+    }
+
+    #[test]
+    fn smart_devices_lan_allowlist_scopes_commands_and_blocks_ble_management() {
+        assert!(allowed_over_lan("/api/smart-devices/lights"));
+        assert!(allowed_over_lan("/api/smart-devices/modes"));
+        assert!(allowed_over_lan("/api/smart-devices/lights/desk-strip/command"));
+
+        assert!(!allowed_over_lan("/api/smart-devices/status"));
+        assert!(!allowed_over_lan("/api/smart-devices/ble/status"));
+        assert!(!allowed_over_lan("/api/smart-devices/scan"));
+        assert!(!allowed_over_lan("/api/smart-devices/ble/scan"));
+        assert!(!allowed_over_lan("/api/smart-devices/lights/desk-strip/connect"));
+        assert!(!allowed_over_lan("/api/smart-devices/lights/desk-strip/disconnect"));
+        assert!(!allowed_over_lan("/api/smart-devices/lights/../command"));
+        assert!(!allowed_over_lan("/api/smart-devices/lights/a/b/command"));
     }
 }

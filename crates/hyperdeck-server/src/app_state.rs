@@ -28,6 +28,7 @@ use hyperdeck_extras::obs::ObsMonitor;
 use hyperdeck_extras::photos::PhotoFrame;
 use hyperdeck_extras::rule_engine::RuleEngine;
 use hyperdeck_extras::slack::SlackMonitor;
+use hyperdeck_extras::smart_lights::SmartLightsManager;
 use hyperdeck_extras::steam::{SteamLibrary, SteamMonitor};
 use hyperdeck_extras::stocks::{GubaFeed, StockService};
 use hyperdeck_integrations::approvals::ApprovalStore;
@@ -236,6 +237,7 @@ pub struct AppState {
     pub guba: Arc<GubaFeed>,
     pub spectrum: Arc<SpectrumAnalyzer>,
     pub phone_mic: Arc<PhoneMic>,
+    pub smart_lights: Arc<SmartLightsManager>,
     pub timings: Arc<RequestTimings>,
     pub icon_commit: Arc<Mutex<()>>,
     pub shutdown_notify: Arc<Notify>,

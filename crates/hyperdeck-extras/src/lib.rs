@@ -13,5 +13,6 @@ pub mod photos;
 pub mod radio;
 pub mod rule_engine;
 pub mod slack;
+pub mod smart_lights;
 pub mod steam;
 pub mod stocks;

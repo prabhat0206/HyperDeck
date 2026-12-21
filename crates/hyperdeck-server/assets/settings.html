@@ -216,6 +216,18 @@ table.items td.val { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo
 .console-dial { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .cdir-row { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: 8px; align-items: center; margin-bottom: 8px; }
 .cal-row input[type=color] { width: 44px; height: 34px; padding: 2px; }
+.smart-scan-row, .smart-light-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); margin-bottom: 8px; }
+.smart-light-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.smart-badge { font-size: 11.5px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+.smart-badge.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.smart-badge.err { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.smart-deck { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--panel-2); margin-top: 10px; display: grid; gap: 10px; }
+.smart-deck-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.smart-deck-swatches { display: flex; gap: 6px; flex-wrap: wrap; }
+.smart-deck-swatches button { width: 24px; height: 24px; border-radius: 7px; border: 2px solid rgba(255,255,255,.18); cursor: pointer; padding: 0; }
+.smart-deck-swatches button.on { border-color: var(--text); transform: scale(1.06); }
+.smart-slider-row { display: grid; grid-template-columns: 110px minmax(100px, 1fr) 44px; gap: 10px; align-items: center; }
+.smart-slider-row output { text-align: right; font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--muted); }
 @media (max-width: 700px) { .cal-row { grid-template-columns: 1fr 44px auto; } .feed-row { grid-template-columns: 1fr 1fr auto; } .cam-row { grid-template-columns: 1fr 80px 80px auto; } .cal-row .cal-url { grid-column: 1 / -1; grid-row: 2; } }
 
 /* shortcuts */
@@ -1682,6 +1694,23 @@ html.mac-x.mac-x.mac-x .insp-empty .hint { font-size: 12px; }
         <div class="row"><button class="btn sm" id="obsTest" data-i18n="s.test">Test</button><span class="hint" id="obsState"></span></div>
       </div>
 
+      <div class="card" data-status="smartDevices.enabled" data-area="smart" id="bleLightingCard">
+        <h3 data-i18n="s.smart.bleTitle">BLE Lighting</h3>
+        <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="smartDevices.enabled" aria-labelledby="smartEnabledLabel"><span></span></label> <span id="smartEnabledLabel" data-i18n="s.smart.enable">Enable BLE smart LED strip control</span></div>
+        <p class="hint" style="margin:0 0 12px" data-i18n="s.smart.hint">Discover and control Bluetooth Low Energy LED strips (LEDDMX-03, LEDBLE, LEDSMART, LEDSTAGE, LEDLIGHT) directly from this Mac and from Smart Light widgets. Pairings stay on this computer.</p>
+        <div class="row" style="margin-bottom:10px;gap:10px;flex-wrap:wrap">
+          <button class="btn sm" type="button" id="smartScanBtn" data-i18n="s.smart.scan">Scan BLE Lights</button>
+          <label class="check"><input type="checkbox" id="smartScanAll"> <span data-i18n="s.smart.scanAll">Show all BLE devices</span></label>
+          <span class="hint" id="smartBleStatus" role="status"></span>
+        </div>
+        <div id="smartScanList"></div>
+        <div class="field" style="margin-top:8px">
+          <label data-i18n="s.smart.configured">Configured lights</label>
+          <div id="smartLightsList"></div>
+        </div>
+        <div id="smartControlDeck"></div>
+      </div>
+
       <div class="card" data-status="phoneMic.enabled" data-area="device" id="phoneMicCard">
         <h3 data-i18n="s.phoneMic.title">Phone mic</h3>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="phoneMic.enabled" aria-labelledby="phoneMicEnabledLabel"><span></span></label> <span id="phoneMicEnabledLabel" data-i18n="s.phoneMic.enable">Use the phone's microphone as a computer microphone</span></div>
@@ -2659,6 +2688,7 @@ function widgetSummary(w) {
     case 'exchange': return `${o.base || 'EUR'} → ${(o.symbols || d.options[1].default).join(', ')}`;
     case 'crypto': return (o.coins || d.options[0].default).join(', ');
     case 'radio': return choice('view');
+    case 'smart-light': return (cfg.smartDevices?.lights || []).find((l) => l.id === o.lightId)?.name || o.lightId || tc('All lights');
     case 'image': return o.caption || (o.url || 'no address').replace(/^https?:\/\//, '').slice(0, 40);
     case 'stack': {
       const list = getStackItems(w, { key: 'widgets', default: d.options?.find((x) => x.key === 'widgets')?.default });
@@ -3273,6 +3303,13 @@ function widgetBlockArt(d) {
   } else if (tp === 'shortcuts' || tp === 'app-dock' || tp === 'apps') {
     body = h('div', { class: 'wg-art-body' },
       h('div', { class: 'wg-art-pills' }, h('span', {}, '⌘'), h('span', {}, '🎵'), h('span', {}, '🔒'), h('span', {}, '⚡')));
+  } else if (tp === 'smart-light') {
+    artCls = 'art-amber';
+    body = h('div', { class: 'wg-art-body' },
+      h('div', { class: 'wg-art-well' }, rich(d.icon)),
+      h('div', { class: 'wg-art-pills' },
+        h('span', { style: { background: '#ef4444' } }), h('span', { style: { background: '#f59e0b' } }),
+        h('span', { style: { background: '#2dd4bf' } }), h('span', { style: { background: '#6366f1' } })));
   } else if (tp === 'stocks' || tp === 'crypto' || tp === 'exchange') {
     artCls = 'art-emerald';
     body = h('div', { class: 'wg-art-body', style: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'center', gap: '6px' } },
@@ -3786,6 +3823,16 @@ function optionField(w, o, onValChange) {
     case 'camera':
       return field(h('select', { onchange: (e) => set(o.key, e.target.value) }, h('option', { value: '' }, t('s.camera.pick')),
         ...(cfg.cameras?.sources || []).map((c) => h('option', { value: c.id, selected: c.id === v }, c.name || (c.url || '').replace(/\/\/[^/@]*@/, '//')))));
+    case 'smart-light': {
+      const lights = cfg.smartDevices?.lights || [];
+      const select = h('select', { onchange: (e) => set(o.key, e.target.value) },
+        h('option', { value: '' }, t('s.smart.allLights')),
+        ...lights.map((l) => h('option', { value: l.id, selected: l.id === v }, l.name || l.bleName || l.id)));
+      if (v && !lights.some((l) => l.id === v)) {
+        select.append(h('option', { value: v, selected: true }, t('s.js.unavailable') + ' ' + v));
+      }
+      return field(select, !lights.length ? h('span', { class: 'hint' }, t('s.smart.noLightsHint')) : null);
+    }
     case 'shortcut':
       return field(h('select', { onchange: (e) => set(o.key, e.target.value) }, h('option', { value: '' }, t('s.js.firstShortcut')),
         ...cfg.shortcuts.map((s) => h('option', { value: s.id, selected: s.id === v }, plain(`${s.icon} ${s.label}`) || s.id))),
@@ -4728,6 +4775,621 @@ $('obsTest').onclick = async () => {
     $('obsState').textContent = r.result;
   } catch (_) { $('obsState').textContent = 'Could not check'; }
 };
+// ---------------------------------------------------------------- smart devices (BLE LED lighting)
+const SMART_FAMILIES = [
+  ['auto', 'Auto-detect'],
+  ['LEDDMX-03-', 'LEDDMX-03 (DMX / WS28xx)'],
+  ['LEDDMX-00-', 'LEDDMX-00'],
+  ['LEDDMX-01-', 'LEDDMX-01'],
+  ['LEDDMX-02-', 'LEDDMX-02'],
+  ['LEDDMX-04-', 'LEDDMX-04 (RGBW)'],
+  ['LEDDMX-05-', 'LEDDMX-05'],
+  ['LEDDMX-06-', 'LEDDMX-06'],
+  ['LEDBLE-00-', 'LEDBLE-00'],
+  ['LEDBLE-01-', 'LEDBLE-01'],
+  ['LEDBLE-02-', 'LEDBLE-02'],
+  ['LEDBLE-03-', 'LEDBLE-03'],
+  ['LEDBLE-04-', 'LEDBLE-04'],
+  ['LEDBLE-05-', 'LEDBLE-05'],
+  ['LEDSMART', 'LEDSMART'],
+  ['LEDSTAGE', 'LEDSTAGE'],
+  ['LEDLIGHT', 'LEDLIGHT'],
+];
+const SMART_SPI_CHIPS = [[1, 'WS2811'], [2, 'WS2812B'], [3, 'UCS1903'], [4, 'SM16703'], [5, 'TM1804'], [6, 'SK6812'], [7, 'GS8206']];
+const SMART_SPI_ORDERS = [[1, 'RGB'], [2, 'RBG'], [3, 'GRB'], [4, 'GBR'], [5, 'BRG'], [6, 'BGR'], [7, 'RGBW'], [8, 'RBGW'], [9, 'GRBW'], [10, 'GBRW'], [11, 'BRGW'], [12, 'BGRW']];
+const SMART_SWATCHES = ['#ff0000', '#ff6b00', '#ffaa40', '#ffd700', '#00ff66', '#2dd4bf', '#00aaff', '#4f46e5', '#aa00ff', '#ff00aa', '#ffffff'];
+let smartScanResults = [];
+let smartLiveLights = [];
+let smartAdapter = null;
+let smartSelectedId = '';
+let smartScanning = false;
+const smartModeCatalogs = new Map();
+const smartDragging = new Set();
+const smartThrottle = new Map();
+
+function smartSlugId(name, lights) {
+  const base = (String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48)) || 'light';
+  const taken = new Set((lights || []).map((l) => l.id).filter(Boolean));
+  let id = base, n = 2;
+  while (taken.has(id)) id = `${base}-${n++}`;
+  return id;
+}
+
+function smartRgbHex(r = 255, g = 160, b = 64) {
+  return '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Number(v) || 0)).toString(16).padStart(2, '0')).join('');
+}
+
+function smartHexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return { r: 255, g: 160, b: 64 };
+  const n = parseInt(m[1], 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function smartResolvedFamily(l) {
+  if (!l) return 'LEDDMX-03-';
+  if (l.family && l.family !== 'auto') return l.family;
+  const live = smartLiveLights.find((x) => x.id === l.id);
+  if (live?.family) return live.family;
+  const up = String(l.bleName || l.name || '').toUpperCase();
+  const hit = SMART_FAMILIES.slice(1).find(([k]) => up.includes(k));
+  if (hit) return hit[0];
+  if (up.startsWith('LEDDMX')) return 'LEDDMX-01-';
+  return 'LEDBLE-01-';
+}
+
+async function smartEnsureModes(family) {
+  if (smartModeCatalogs.has(family)) return smartModeCatalogs.get(family);
+  try {
+    const res = await fetch('/api/smart-devices/modes?family=' + encodeURIComponent(family), { cache: 'no-store' });
+    if (res.ok) {
+      const cat = await res.json();
+      smartModeCatalogs.set(family, cat);
+      return cat;
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function smartEnsureSavedForControl(lightId) {
+  if (!cfg.smartDevices?.enabled) {
+    toast(t('w.smartLight.disabled'), true);
+    return false;
+  }
+  if (isMacX() && xDirty()) {
+    await xFlush();
+  }
+  let savedCfg = null;
+  try { savedCfg = JSON.parse(saved || '{}'); } catch (_) {}
+  const existsSaved = !!savedCfg?.smartDevices?.enabled && (savedCfg.smartDevices.lights || []).some((l) => l.id === lightId);
+  if (!existsSaved) {
+    toast(t('s.js.saveThenTest'), true);
+    return false;
+  }
+  return true;
+}
+
+async function smartSendCommand(lightId, payload) {
+  if (!(await smartEnsureSavedForControl(lightId))) return null;
+  try {
+    const r = await fetch(`/api/smart-devices/lights/${encodeURIComponent(lightId)}/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) {
+      const err = j.error || t('s.js.couldNotRun');
+      if ($('smartDeckStatus')) $('smartDeckStatus').textContent = err;
+      toast(err, true);
+      return null;
+    }
+    if (j.light) {
+      const idx = smartLiveLights.findIndex((x) => x.id === j.light.id);
+      if (idx >= 0) smartLiveLights[idx] = j.light; else smartLiveLights.push(j.light);
+      updateSmartLiveUi();
+    }
+    if ($('smartDeckStatus')) $('smartDeckStatus').textContent = '';
+    return j.light || null;
+  } catch (_) {
+    toast(t('s.js.couldNotRun'), true);
+    return null;
+  }
+}
+
+function smartSendThrottled(lightId, key, payload, immediate = false) {
+  const timerKey = `${lightId}:${key}`;
+  const entry = smartThrottle.get(timerKey);
+  if (immediate) {
+    if (entry?.timer) clearTimeout(entry.timer);
+    smartThrottle.delete(timerKey);
+    smartSendCommand(lightId, payload);
+    return;
+  }
+  const now = performance.now();
+  const wait = entry ? Math.max(0, entry.last + 60 - now) : 0;
+  if (wait <= 0 && !entry?.timer) {
+    smartThrottle.set(timerKey, { last: now, timer: 0, latest: null });
+    smartSendCommand(lightId, payload);
+  } else {
+    const state = entry || { last: now, timer: 0, latest: null };
+    state.latest = payload;
+    if (!state.timer) {
+      state.timer = setTimeout(() => {
+        const cur = smartThrottle.get(timerKey);
+        if (!cur) return;
+        cur.timer = 0;
+        cur.last = performance.now();
+        const nextPayload = cur.latest;
+        cur.latest = null;
+        if (nextPayload) smartSendCommand(lightId, nextPayload);
+      }, Math.max(20, wait));
+    }
+    smartThrottle.set(timerKey, state);
+  }
+}
+
+function smartAdapterText(a) {
+  if (!a) return '';
+  if (a.ready) return t('s.smart.bleReady');
+  if (a.authorization === 'denied' || a.authorization === 'restricted') return t('s.smart.bleUnauthorized');
+  if (a.state === 'poweredOff') return t('s.smart.bleOff');
+  if (a.state === 'unsupported') return t('s.smart.bleUnsupported');
+  return t('s.smart.bleUnknown', { state: a.state || 'unknown' });
+}
+
+function updateSmartLiveUi() {
+  if ($('smartBleStatus') && !smartScanning) {
+    $('smartBleStatus').textContent = smartAdapterText(smartAdapter);
+  }
+  for (const row of document.querySelectorAll('#smartLightsList .smart-light-item')) {
+    const id = row.dataset.lightId;
+    const live = smartLiveLights.find((x) => x.id === id);
+    const badge = row.querySelector('.smart-badge');
+    const connBtn = row.querySelector('.smart-conn-btn');
+    if (badge) {
+      if (live?.lastError) {
+        badge.className = 'smart-badge err';
+        badge.textContent = live.lastError;
+      } else if (live?.connected) {
+        badge.className = 'smart-badge on';
+        badge.textContent = t('s.smart.connected');
+      } else if (live?.connecting) {
+        badge.className = 'smart-badge';
+        badge.textContent = t('s.smart.connecting');
+      } else {
+        badge.className = 'smart-badge';
+        badge.textContent = t('s.smart.disconnected');
+      }
+    }
+    if (connBtn) {
+      connBtn.textContent = live?.connected ? t('s.smart.disconnect') : t('s.smart.connect');
+      connBtn.disabled = !!live?.connecting;
+    }
+  }
+  const deck = $('smartControlDeck');
+  if (!deck) return;
+  const live = smartLiveLights.find((x) => x.id === smartSelectedId);
+  if (!live) return;
+  const st = live.state || {};
+  const pwrBtn = deck.querySelector('#smartDeckPower');
+  if (pwrBtn) {
+    pwrBtn.textContent = st.power ? `${t('s.smart.power')}: ${t('s.smart.powerOn')}` : `${t('s.smart.power')}: ${t('s.smart.powerOff')}`;
+    pwrBtn.classList.toggle('primary', !!st.power);
+  }
+  const colorInput = deck.querySelector('#smartDeckColor');
+  if (colorInput && !smartDragging.has('color') && document.activeElement !== colorInput) {
+    colorInput.value = smartRgbHex(st.r, st.g, st.b);
+  }
+  const bri = deck.querySelector('#smartDeckBrightness');
+  const briOut = deck.querySelector('#smartDeckBrightnessOut');
+  if (bri && !smartDragging.has('brightness') && document.activeElement !== bri) {
+    bri.value = String(st.brightness ?? 100);
+    if (briOut) briOut.textContent = `${bri.value}%`;
+  }
+  const spd = deck.querySelector('#smartDeckSpeed');
+  const spdOut = deck.querySelector('#smartDeckSpeedOut');
+  if (spd && !smartDragging.has('speed') && document.activeElement !== spd) {
+    spd.value = String(st.speed ?? 50);
+    if (spdOut) spdOut.textContent = `${spd.value}%`;
+  }
+  const modeSel = deck.querySelector('#smartDeckMode');
+  if (modeSel && document.activeElement !== modeSel && st.mode != null) {
+    if ([...modeSel.options].some((opt) => Number(opt.value) === st.mode)) modeSel.value = String(st.mode);
+  }
+  const dirBtn = deck.querySelector('#smartDeckDir');
+  if (dirBtn) dirBtn.textContent = `${t('s.smart.direction')}: ${st.reverse ? t('s.smart.reverse') : t('s.smart.forward')}`;
+  const playBtn = deck.querySelector('#smartDeckPlay');
+  if (playBtn) playBtn.textContent = st.playing === false ? t('s.smart.play') : t('s.smart.pause');
+  const micMode = deck.querySelector('#smartDeckMicMode');
+  if (micMode && document.activeElement !== micMode && st.micMode != null) micMode.value = String(st.micMode);
+  const micSens = deck.querySelector('#smartDeckMicSens');
+  const micSensOut = deck.querySelector('#smartDeckMicSensOut');
+  if (micSens && !smartDragging.has('micSensitivity') && document.activeElement !== micSens) {
+    micSens.value = String(st.micSensitivity ?? 60);
+    if (micSensOut) micSensOut.textContent = `${micSens.value}%`;
+  }
+}
+
+async function refreshSmartDevicesLive(initBle = false) {
+  if (document.hidden && !initBle) return;
+  try {
+    const res = await fetch('/api/smart-devices/ble/status' + (initBle ? '?init=1' : ''), { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    smartAdapter = data.adapter || null;
+    smartLiveLights = Array.isArray(data.lights) ? data.lights : [];
+    updateSmartLiveUi();
+  } catch (_) {}
+}
+
+function renderSmartScanList() {
+  const box = $('smartScanList');
+  if (!box) return;
+  if (!smartScanResults.length) {
+    box.replaceChildren();
+    return;
+  }
+  const lights = cfg.smartDevices?.lights || [];
+  box.replaceChildren(...smartScanResults.map((d) => {
+    const existing = lights.find((l) => (l.peripheralId || '').toUpperCase() === (d.peripheralId || '').toUpperCase());
+    return h('div', { class: 'smart-scan-row row', style: { justifyContent: 'space-between', gap: '8px' } },
+      h('div', { style: { minWidth: '0', flex: '1' } },
+        h('b', {}, d.name || '(Unnamed BLE device)'),
+        h('div', { class: 'hint' }, `${d.detectedFamily || 'LEDBLE-01-'} · RSSI ${d.rssi} dBm${d.hasFfe0 ? ' · FFE0' : ''}`)),
+      h('button', {
+        type: 'button',
+        class: 'btn sm' + (existing ? '' : ' primary'),
+        disabled: !!existing,
+        onclick: () => {
+          cfg.smartDevices ??= { enabled: true, lights: [] };
+          cfg.smartDevices.lights ??= [];
+          if (cfg.smartDevices.lights.some((l) => (l.peripheralId || '').toUpperCase() === d.peripheralId.toUpperCase())) return;
+          if (!cfg.smartDevices.enabled) {
+            cfg.smartDevices.enabled = true;
+            const enBox = document.querySelector('[data-bind="smartDevices.enabled"]');
+            if (enBox) enBox.checked = true;
+          }
+          const newId = smartSlugId(d.name || 'led-strip', cfg.smartDevices.lights);
+          cfg.smartDevices.lights.push({
+            id: newId,
+            name: d.name || 'LED Strip',
+            peripheralId: d.peripheralId,
+            bleName: d.name || '',
+            family: 'auto',
+            autoConnect: true,
+            spiChip: 4,
+            spiPixels: 60,
+            spiOrder: 1,
+          });
+          smartSelectedId = newId;
+          changed();
+          renderSmartDevices();
+        },
+      }, existing ? t('s.smart.added') : t('s.smart.add')));
+  }));
+}
+
+async function renderSmartControlDeck() {
+  const deckHost = $('smartControlDeck');
+  if (!deckHost) return;
+  const lights = cfg.smartDevices?.lights || [];
+  if (!lights.length) { deckHost.replaceChildren(); return; }
+  if (!smartSelectedId || !lights.some((l) => l.id === smartSelectedId)) {
+    smartSelectedId = lights[0].id;
+  }
+  const light = lights.find((l) => l.id === smartSelectedId) || lights[0];
+  const fam = smartResolvedFamily(light);
+  const cat = await smartEnsureModes(fam);
+  if (!cfg.smartDevices?.lights?.some((l) => l.id === light.id)) return;
+  const live = smartLiveLights.find((x) => x.id === light.id);
+  const caps = live?.capabilities || cat?.capabilities || { isDmx: fam.startsWith('LEDDMX'), supportsDirection: fam.startsWith('LEDDMX'), supportsPlayPause: fam.startsWith('LEDDMX'), supportsMic: true, supportsSpi: fam.startsWith('LEDDMX'), supportsWhite: true };
+  const st = live?.state || { power: false, r: 255, g: 160, b: 64, brightness: 100, mode: caps.isDmx ? 1 : 135, speed: 50, reverse: false, playing: true, micMode: 0, micSensitivity: 60 };
+  const modes = cat?.modes || [];
+  const micModes = cat?.micModes || [{ id: 0, name: 'Jump' }, { id: 1, name: 'Breathe' }, { id: 2, name: 'Flash' }, { id: 3, name: 'Gradient' }];
+
+  const lightSel = h('select', {
+    'aria-label': t('s.smart.deckTitle'),
+    onchange: (e) => { smartSelectedId = e.target.value; renderSmartControlDeck(); },
+  }, ...lights.map((l) => h('option', { value: l.id, selected: l.id === light.id }, l.name || l.bleName || l.id)));
+
+  const powerBtn = h('button', {
+    type: 'button',
+    id: 'smartDeckPower',
+    class: 'btn sm' + (st.power ? ' primary' : ''),
+    onclick: () => smartSendCommand(light.id, { action: 'toggle' }),
+  }, `${t('s.smart.power')}: ${st.power ? t('s.smart.powerOn') : t('s.smart.powerOff')}`);
+
+  const colorInput = h('input', {
+    type: 'color',
+    id: 'smartDeckColor',
+    value: smartRgbHex(st.r, st.g, st.b),
+    onpointerdown: () => smartDragging.add('color'),
+    onpointerup: () => smartDragging.delete('color'),
+    onpointercancel: () => smartDragging.delete('color'),
+    oninput: (e) => {
+      const rgb = smartHexToRgb(e.target.value);
+      smartSendThrottled(light.id, 'color', { action: 'color', ...rgb, w: 255 }, false);
+    },
+    onchange: (e) => {
+      smartDragging.delete('color');
+      const rgb = smartHexToRgb(e.target.value);
+      smartSendThrottled(light.id, 'color', { action: 'color', ...rgb, w: 255 }, true);
+    },
+  });
+
+  const swatches = h('div', { class: 'smart-deck-swatches' }, ...SMART_SWATCHES.map((hex) => h('button', {
+    type: 'button',
+    title: hex,
+    style: { background: hex },
+    onclick: () => {
+      colorInput.value = hex;
+      const rgb = smartHexToRgb(hex);
+      smartSendCommand(light.id, { action: 'color', ...rgb, w: 255 });
+    },
+  })));
+
+  const makeSlider = (id, outId, labelText, min, max, initial, dragKey, buildPayload) => {
+    const out = h('output', { id: outId }, `${initial}%`);
+    const inp = h('input', {
+      type: 'range',
+      id,
+      min: String(min),
+      max: String(max),
+      value: String(initial),
+      onpointerdown: () => smartDragging.add(dragKey),
+      onpointerup: () => smartDragging.delete(dragKey),
+      onpointercancel: () => smartDragging.delete(dragKey),
+      oninput: (e) => {
+        out.textContent = `${e.target.value}%`;
+        smartSendThrottled(light.id, dragKey, buildPayload(Number(e.target.value)), false);
+      },
+      onchange: (e) => {
+        smartDragging.delete(dragKey);
+        out.textContent = `${e.target.value}%`;
+        smartSendThrottled(light.id, dragKey, buildPayload(Number(e.target.value)), true);
+      },
+    });
+    return h('div', { class: 'smart-slider-row' }, h('label', { for: id }, labelText), inp, out);
+  };
+
+  const modeSelect = h('select', {
+    id: 'smartDeckMode',
+    style: { flex: '1', minWidth: '160px' },
+    onchange: (e) => smartSendCommand(light.id, { action: 'mode', mode: Number(e.target.value) }),
+  }, ...(modes.length ? modes : [{ id: st.mode ?? 1, name: `Mode ${st.mode ?? 1}` }]).map((m) =>
+    h('option', { value: String(m.id), selected: m.id === st.mode }, m.name)));
+
+  const kids = [
+    h('div', { class: 'smart-deck-row', style: { justifyContent: 'space-between' } },
+      h('div', { class: 'row', style: { gap: '8px' } }, h('b', {}, t('s.smart.deckTitle')), lightSel),
+      powerBtn),
+    h('div', { class: 'smart-deck-row' },
+      h('span', { class: 'hint', style: { minWidth: '50px' } }, t('s.smart.color')),
+      colorInput,
+      swatches),
+    makeSlider('smartDeckBrightness', 'smartDeckBrightnessOut', t('s.smart.brightness'), 0, 100, st.brightness ?? 100, 'brightness', (value) => ({ action: 'brightness', value })),
+    h('div', { class: 'smart-deck-row' },
+      h('label', { for: 'smartDeckMode', style: { minWidth: '100px' } }, t('s.smart.effect')),
+      modeSelect),
+    makeSlider('smartDeckSpeed', 'smartDeckSpeedOut', t('s.smart.speed'), 1, 100, st.speed ?? 50, 'speed', (value) => ({ action: 'speed', value })),
+  ];
+
+  if (caps.supportsDirection || caps.supportsPlayPause) {
+    kids.push(h('div', { class: 'smart-deck-row' },
+      caps.supportsDirection ? h('button', {
+        type: 'button',
+        id: 'smartDeckDir',
+        class: 'btn sm',
+        onclick: () => {
+          const cur = smartLiveLights.find((x) => x.id === light.id)?.state?.reverse ?? false;
+          smartSendCommand(light.id, { action: 'direction', reverse: !cur });
+        },
+      }, `${t('s.smart.direction')}: ${st.reverse ? t('s.smart.reverse') : t('s.smart.forward')}`) : null,
+      caps.supportsPlayPause ? h('button', {
+        type: 'button',
+        id: 'smartDeckPlay',
+        class: 'btn sm',
+        onclick: () => {
+          const cur = smartLiveLights.find((x) => x.id === light.id)?.state?.playing ?? true;
+          smartSendCommand(light.id, { action: 'playPause', playing: !cur });
+        },
+      }, st.playing === false ? t('s.smart.play') : t('s.smart.pause')) : null));
+  }
+
+  if (caps.supportsWhite) {
+    kids.push(h('div', { class: 'smart-deck-row' },
+      h('span', { class: 'hint' }, tc('White')),
+      h('button', { type: 'button', class: 'btn sm', onclick: () => smartSendCommand(light.id, { action: 'white', warm: 255, cool: 0 }) }, tc('Warm')),
+      h('button', { type: 'button', class: 'btn sm', onclick: () => smartSendCommand(light.id, { action: 'white', warm: 128, cool: 128 }) }, tc('Neutral')),
+      h('button', { type: 'button', class: 'btn sm', onclick: () => smartSendCommand(light.id, { action: 'white', warm: 0, cool: 255 }) }, tc('Cool'))));
+  }
+
+  if (caps.supportsMic) {
+    const micSel = h('select', {
+      id: 'smartDeckMicMode',
+      onchange: (e) => smartSendCommand(light.id, { action: 'micMode', mode: Number(e.target.value) }),
+    }, ...micModes.map((m) => h('option', { value: String(m.id), selected: m.id === st.micMode }, m.name)));
+    kids.push(
+      h('div', { class: 'smart-deck-row' }, h('label', { for: 'smartDeckMicMode', style: { minWidth: '100px' } }, t('s.smart.micMode')), micSel),
+      makeSlider('smartDeckMicSens', 'smartDeckMicSensOut', t('s.smart.micSensitivity'), 1, 100, st.micSensitivity ?? 60, 'micSensitivity', (value) => ({ action: 'micSensitivity', value })),
+    );
+  }
+
+  kids.push(h('div', { class: 'hint', id: 'smartDeckStatus', role: 'status' }));
+  deckHost.replaceChildren(h('div', { class: 'smart-deck' }, ...kids));
+  updateSmartLiveUi();
+}
+
+function renderSmartDevices() {
+  cfg.smartDevices ??= { enabled: false, lights: [] };
+  cfg.smartDevices.lights ??= [];
+  const lights = cfg.smartDevices.lights;
+  renderSmartScanList();
+  const listEl = $('smartLightsList');
+  if (!listEl) return;
+  if (!lights.length) {
+    listEl.replaceChildren(h('p', { class: 'hint' }, t('s.smart.noneConfigured')));
+    renderSmartControlDeck();
+    return;
+  }
+  listEl.replaceChildren(...lights.map((l, i) => {
+    const live = smartLiveLights.find((x) => x.id === l.id);
+    const fam = l.family || 'auto';
+    const resolved = smartResolvedFamily(l);
+    const isDmx = resolved.startsWith('LEDDMX');
+
+    const nameIn = h('input', {
+      type: 'text',
+      value: l.name || '',
+      maxlength: '64',
+      placeholder: t('s.smart.namePlaceholder'),
+      style: { flex: '1 1 160px', minWidth: '120px' },
+      oninput: (e) => { l.name = e.target.value; changed(); },
+    });
+
+    const famSel = h('select', {
+      'aria-label': t('s.smart.family'),
+      onchange: (e) => { l.family = e.target.value; changed(); renderSmartDevices(); },
+    }, ...SMART_FAMILIES.map(([val, lbl]) => h('option', { value: val, selected: fam === val }, val === 'auto' ? t('s.smart.familyAuto') : lbl)));
+
+    const autoCheck = h('label', { class: 'check' },
+      h('input', {
+        type: 'checkbox',
+        checked: l.autoConnect !== false,
+        onchange: (e) => { l.autoConnect = e.target.checked; changed(); },
+      }),
+      t('s.smart.autoConnect'));
+
+    const connBtn = h('button', {
+      type: 'button',
+      class: 'btn sm smart-conn-btn',
+      onclick: async () => {
+        if (!(await smartEnsureSavedForControl(l.id))) return;
+        const currentlyConn = !!smartLiveLights.find((x) => x.id === l.id)?.connected;
+        connBtn.disabled = true;
+        try {
+          const r = await fetch(`/api/smart-devices/lights/${encodeURIComponent(l.id)}/${currentlyConn ? 'disconnect' : 'connect'}`, { method: 'POST' });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok || j.ok === false) toast(j.error || t('s.js.couldNotRun'), true);
+          await refreshSmartDevicesLive(false);
+        } catch (_) { toast(t('s.js.couldNotRun'), true); }
+        connBtn.disabled = false;
+      },
+    }, live?.connected ? t('s.smart.disconnect') : t('s.smart.connect'));
+
+    const ctrlBtn = h('button', {
+      type: 'button',
+      class: 'btn sm' + (smartSelectedId === l.id ? ' primary' : ''),
+      onclick: () => { smartSelectedId = l.id; renderSmartDevices(); },
+    }, t('s.smart.control'));
+
+    const rmBtn = h('button', {
+      type: 'button',
+      class: 'btn sm danger',
+      onclick: () => {
+        lights.splice(i, 1);
+        if (smartSelectedId === l.id) smartSelectedId = lights[0]?.id || '';
+        changed();
+        renderSmartDevices();
+      },
+    }, t('s.js.remove'));
+
+    const spiChipSel = h('select', {
+      'aria-label': t('s.smart.spiChip'),
+      onchange: (e) => { l.spiChip = Number(e.target.value) || 4; changed(); },
+    }, ...SMART_SPI_CHIPS.map(([id, name]) => h('option', { value: String(id), selected: (l.spiChip ?? 4) === id }, name)));
+
+    const spiPixelsIn = h('input', {
+      type: 'number',
+      min: '1',
+      max: '1024',
+      value: String(l.spiPixels ?? 60),
+      style: { width: '90px' },
+      'aria-label': t('s.smart.spiPixels'),
+      oninput: (e) => { l.spiPixels = Math.max(1, Math.min(1024, parseInt(e.target.value || '60', 10) || 60)); changed(); },
+    });
+
+    const spiOrderSel = h('select', {
+      'aria-label': t('s.smart.spiOrder'),
+      onchange: (e) => { l.spiOrder = Number(e.target.value) || 1; changed(); },
+    }, ...(resolved === 'LEDDMX-02-' ? SMART_SPI_ORDERS.slice(0, 6) : SMART_SPI_ORDERS).map(([id, name]) =>
+      h('option', { value: String(id), selected: (l.spiOrder ?? 1) === id }, name)));
+
+    const spiDetails = isDmx ? h('details', { style: { marginTop: '8px' } },
+      h('summary', { class: 'hint', style: { cursor: 'pointer' } }, t('s.smart.spiTitle')),
+      h('div', { class: 'row', style: { gap: '8px', marginTop: '8px', flexWrap: 'wrap' } },
+        h('div', { class: 'field', style: { margin: '0' } }, h('label', {}, t('s.smart.spiChip')), spiChipSel),
+        h('div', { class: 'field', style: { margin: '0' } }, h('label', {}, t('s.smart.spiPixels')), spiPixelsIn),
+        h('div', { class: 'field', style: { margin: '0' } }, h('label', {}, t('s.smart.spiOrder')), spiOrderSel),
+        h('button', {
+          type: 'button',
+          class: 'btn sm',
+          style: { alignSelf: 'flex-end' },
+          onclick: () => smartSendCommand(l.id, {
+            action: 'spi',
+            pixels: Number(l.spiPixels) || 60,
+            order: Number(l.spiOrder) || 1,
+            chip: Number(l.spiChip) || 4,
+          }),
+        }, t('s.smart.spiApply')))) : null;
+
+    const item = h('div', { class: 'smart-light-item', 'data-light-id': l.id },
+      h('div', { class: 'smart-light-head' },
+        nameIn,
+        famSel,
+        autoCheck,
+        h('span', { class: 'smart-badge' }, t('s.smart.disconnected')),
+        connBtn,
+        ctrlBtn,
+        rmBtn),
+      h('div', { class: 'hint', style: { marginTop: '4px' } },
+        `${l.bleName || 'BLE'} · id: `, h('code', {}, l.id), ` · ${resolved}`),
+      spiDetails);
+    return item;
+  }));
+  updateSmartLiveUi();
+  renderSmartControlDeck();
+}
+
+if ($('smartScanBtn')) {
+  $('smartScanBtn').onclick = async () => {
+    const btn = $('smartScanBtn');
+    const st = $('smartBleStatus');
+    smartScanning = true;
+    btn.disabled = true;
+    if (st) st.textContent = t('s.smart.scanning');
+    try {
+      const includeAll = !!$('smartScanAll')?.checked;
+      const r = await fetch('/api/smart-devices/ble/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ timeoutSec: 4.5, includeAll }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (j.adapter) smartAdapter = j.adapter;
+      if (!r.ok || j.ok === false) {
+        const msg = j.error || smartAdapterText(smartAdapter) || t('s.js.couldNotRun');
+        if (st) st.textContent = msg;
+        toast(msg, true);
+      } else {
+        smartScanResults = Array.isArray(j.devices) ? j.devices : [];
+        if (st) st.textContent = smartScanResults.length ? t('s.smart.foundCount', { n: smartScanResults.length }) : t('s.smart.scanEmpty');
+        renderSmartScanList();
+      }
+    } catch (_) {
+      if (st) st.textContent = t('s.js.couldNotRun');
+    }
+    smartScanning = false;
+    btn.disabled = false;
+  };
+  setInterval(() => {
+    const card = $('bleLightingCard');
+    if (card && !card.hidden && !card.classList.contains('solo-off')) {
+      refreshSmartDevicesLive(false);
+    }
+  }, 3000);
+}
 // ---------------------------------------------------------------- app console
 const consoleKeysText = (p) => (p.keys || []).map((k) => (k.label && k.label !== k.keys ? `${k.label} = ${k.keys}` : k.keys)).join('\n');
 const consoleKeysParse = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
@@ -6316,6 +6978,7 @@ function bindLanguage() {
     renderFeeds();
     renderCameras();
     renderConsole();
+    renderSmartDevices();
     renderCharge();
     if (typeof queuePreview === 'function') queuePreview();
     changed();
@@ -6359,6 +7022,8 @@ function bindForm() {
   });
   bindCodexBar();
   renderMqtt();
+  renderSmartDevices();
+  refreshSmartDevicesLive(true);
   renderSlack();
   renderSlackScopes();
   renderOpenClaw();
@@ -6528,6 +7193,8 @@ function fillDefaults() {
   cfg.charge ??= { enabled: false, min: 50, max: 80, method: 'ha' };
   cfg.steam ??= { enabled: false };
   cfg.slack ??= { enabled: false };
+  cfg.smartDevices ??= { enabled: false, lights: [] };
+  cfg.smartDevices.lights ??= [];
   cfg.stocks ??= [];
   cfg.workBuddy = { sessions: false, phoneApprovals: false, onlyWhenAway: false, timeoutSec: 90, ...cfg.workBuddy };
   // Pi and Gentle Shell ask through the same hook; the switches are what tells the two prompts apart
@@ -6562,7 +7229,7 @@ async function load({ keepView = false } = {}) {
   if (window.PhoneBoxI18n) applyLanguageUi(cfg.display?.language || 'auto');
   else localizeCatalog();
   forgetDeckPics(); // the settings were just re-read: an icon may have been uploaded or removed elsewhere
-  renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderCharge(); bindForm();
+  renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderSmartDevices(); renderCharge(); bindForm();
   // the editors fill in the sections and fields they own (feeds, cameras, an action's "enabled", ...), so the
   // baseline is taken after they ran: otherwise a freshly loaded page already counts as unsaved, and Revert can never
   // get back to a clean state
@@ -6609,7 +7276,7 @@ async function doSave() {
 }
 
 $('save').onclick = save;
-$('revert').onclick = () => { cfg = JSON.parse(saved); forgetDeckPics(); renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderCharge(); bindForm(); changed(); };
+$('revert').onclick = () => { cfg = JSON.parse(saved); forgetDeckPics(); renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderSmartDevices(); renderCharge(); bindForm(); changed(); };
 // Over USB this also wakes the phone and brings the panel to the front (adb); over Wi-Fi the phone switches to the
 // page selected in the editor through the live stream.
 $('openPhone').onclick = () => sendPageToPhone(cfg?.pages?.[selPage]);
@@ -6827,7 +7494,7 @@ $('applyJson').onclick = () => {
     fillDefaults();
     $('jsonErr').textContent = '';
     forgetDeckPics();
-    renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderCharge(); bindForm(); changed(); toast(t('s.jsonLoaded'));
+    renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole(); renderNetAdapters(); renderPhones(); renderSmartDevices(); renderCharge(); bindForm(); changed(); toast(t('s.jsonLoaded'));
   }
   catch (e) { $('jsonErr').textContent = e instanceof SyntaxError ? tc('Invalid settings JSON.') : e.message; }
 };
@@ -6879,6 +7546,7 @@ const AREAS = [
   { id: 'layout', key: 's.area.layout' },
   { id: 'data', key: 's.area.data' },
   { id: 'connections', key: 's.area.connections' },
+  { id: 'smart', key: 's.area.smart' },
   { id: 'device', key: 's.area.device' },
   { id: 'ai', key: 's.area.ai' },
   { id: 'system', key: 's.area.system' },
@@ -6947,7 +7615,7 @@ function indexRow(href, slug, title) {
   return a;
 }
 
-const DEFAULT_COLLAPSED_GROUPS = ['data', 'connections', 'device', 'ai', 'system', 'more'];
+const DEFAULT_COLLAPSED_GROUPS = ['data', 'connections', 'smart', 'device', 'ai', 'system', 'more'];
 let navCollapsedGroups = new Set(DEFAULT_COLLAPSED_GROUPS);
 try {
   const rawCols = localStorage.getItem('pb-nav-collapsed-v2');
@@ -7043,6 +7711,7 @@ function applyFocus(route, keepFocus) {
     : []));
   // keyboard and screen readers land on the setting the address names, not back at the top of the page
   if (card && !keepFocus) { card.tabIndex = -1; card.focus({ preventScroll: true }); }
+  if (card?.id === 'bleLightingCard') refreshSmartDevicesLive(true);
 }
 
 function markIndex({ reveal = true } = {}) {
@@ -7352,6 +8021,7 @@ const MAC_X_TILES = [
   ['camera', 'camera', 'var(--sys-gray)'], ['console', 'app-window', 'var(--sys-indigo)'], ['home assistant', 'house', 'var(--sys-teal)'],
   ['mqtt', 'radio-tower', 'var(--sys-purple)'], ['discord', 'message-square', 'var(--sys-indigo)'], ['steam', 'gamepad-2', 'var(--sys-blue)'],
   ['slack', 'hash', 'var(--sys-pink)'], ['obs', 'video', 'var(--sys-gray)'], ['mic', 'volume-2', 'var(--sys-red)'],
+  ['blelighting', 'lightbulb', 'var(--sys-yellow)'],
   ['night', 'moon', 'var(--sys-indigo)'], ['window appearance', 'palette', 'var(--sys-blue)'], ['appearance', 'palette', 'var(--sys-pink)'],
   ['display', 'sun', 'var(--sys-blue)'], ['burn', 'tv', 'var(--sys-gray)'], ['page switching', 'arrow-left-right', 'var(--sys-teal)'],
   ['kiosk', 'lock', 'var(--sys-gray)'], ['device batter', 'battery', 'var(--sys-green)'], ['battery', 'battery', 'var(--sys-green)'],
@@ -7366,7 +8036,7 @@ function macXTileFor(a) {
   // a setting with no entry gets its area's colour, so the column never shows a blank tile
   return hit || [null, AREA_TILE[a.closest('[data-area]')?.dataset.area] || 'settings', 'var(--sys-gray)'];
 }
-const AREA_TILE = { data: 'cloud-sun', connections: 'plug', device: 'smartphone', ai: 'bot', system: 'settings', more: 'settings' };
+const AREA_TILE = { data: 'cloud-sun', connections: 'plug', smart: 'lightbulb', device: 'smartphone', ai: 'bot', system: 'settings', more: 'settings' };
 const isMacX = () => document.documentElement.classList.contains('mac-x');
 
 // the Settings window's own look (macOS appearance, glass, language) is a setting like any other, not a toolbar row
@@ -7485,7 +8155,7 @@ function xSyncButtons() {
 function xRerender() {
   forgetDeckPics();
   renderPages(); renderDeck(); renderRules(); renderCalendars(); renderFeeds(); renderCameras(); renderConsole();
-  renderNetAdapters(); renderPhones(); renderCharge(); bindForm();
+  renderNetAdapters(); renderPhones(); renderSmartDevices(); renderCharge(); bindForm();
 }
 function xUndoRedo(redo) {
   const from = redo ? xRedo : xUndo, to = redo ? xUndo : xRedo;

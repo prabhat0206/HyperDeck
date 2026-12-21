@@ -297,6 +297,11 @@ pub async fn put_settings(
             state.cameras.settings_saved();
             state.mqtt_conn.notify_config_changed();
             state.phone_mic.sync_config();
+            state
+                .smart_lights
+                .apply_config(current.smart_devices.clone())
+                .await;
+            state.smart_lights.spawn_auto_connect();
             if before_cfg.open_claw.enabled != current.open_claw.enabled
                 || before_cfg.open_claw.auto_discover != current.open_claw.auto_discover
                 || before_cfg.open_claw.gateway_url != current.open_claw.gateway_url

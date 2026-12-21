@@ -396,6 +396,7 @@ pub struct AgentConfig {
     pub steam: SteamConfig,
     pub slack: SlackConfig,
     pub mqtt: MqttConfig,
+    pub smart_devices: SmartDevicesConfig,
     pub phone_mic: PhoneMicConfig,
     pub voice_avatar: VoiceAvatarConfig,
     /// Set once the first-run setup in Settings was finished or skipped, so it is not offered again.
@@ -450,6 +451,7 @@ impl Default for AgentConfig {
             steam: SteamConfig::default(),
             slack: SlackConfig::default(),
             mqtt: MqttConfig::default(),
+            smart_devices: SmartDevicesConfig::default(),
             phone_mic: PhoneMicConfig::default(),
             voice_avatar: VoiceAvatarConfig::default(),
             onboarded: false,
@@ -708,6 +710,19 @@ impl AgentConfig {
             .collect();
 
         let mqtt_actions = mqtt_actions_for_phone(&self.mqtt, &enabled_widgets_for_dev);
+        let public_smart_lights: Vec<Value> = self
+            .smart_devices
+            .lights
+            .iter()
+            .map(|l| {
+                serde_json::json!({
+                    "id": l.id,
+                    "name": l.name,
+                    "bleName": l.ble_name,
+                    "family": l.family,
+                })
+            })
+            .collect();
 
         serde_json::json!({
             "weather": self.weather,
@@ -754,6 +769,10 @@ impl AgentConfig {
             },
             "homeAssistant": home_assistant,
             "mqttActions": mqtt_actions,
+            "smartDevices": {
+                "enabled": self.smart_devices.enabled,
+                "lights": public_smart_lights,
+            },
         })
     }
 }
@@ -2622,6 +2641,120 @@ impl MqttConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SmartDevicesConfig {
+    pub enabled: bool,
+    pub lights: Vec<SmartLightConfig>,
+}
+
+fn default_spi_chip() -> u8 {
+    4
+}
+fn default_spi_pixels() -> u16 {
+    60
+}
+fn default_spi_order() -> u8 {
+    1
+}
+fn default_light_family() -> String {
+    "auto".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SmartLightConfig {
+    pub id: String,
+    pub name: String,
+    pub peripheral_id: String,
+    pub ble_name: String,
+    #[serde(default = "default_light_family")]
+    pub family: String,
+    #[serde(default = "default_true")]
+    pub auto_connect: bool,
+    #[serde(default = "default_spi_chip")]
+    pub spi_chip: u8,
+    #[serde(default = "default_spi_pixels")]
+    pub spi_pixels: u16,
+    #[serde(default = "default_spi_order")]
+    pub spi_order: u8,
+}
+
+impl Default for SmartLightConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            peripheral_id: String::new(),
+            ble_name: String::new(),
+            family: default_light_family(),
+            auto_connect: true,
+            spi_chip: default_spi_chip(),
+            spi_pixels: default_spi_pixels(),
+            spi_order: default_spi_order(),
+        }
+    }
+}
+
+impl SmartDevicesConfig {
+    pub fn normalized(mut c: Self) -> Self {
+        let mut seen_ids = HashSet::new();
+        let mut seen_periphs = HashSet::new();
+        let mut out = Vec::new();
+        for mut l in c.lights.into_iter().take(32) {
+            l.peripheral_id = l.peripheral_id.trim().to_string();
+            if l.peripheral_id.is_empty()
+                || l.peripheral_id.chars().count() > 128
+                || l.peripheral_id.chars().any(|ch| ch.is_control())
+            {
+                continue;
+            }
+            let pkey = l.peripheral_id.to_ascii_lowercase();
+            if !seen_periphs.insert(pkey) {
+                continue;
+            }
+            l.ble_name = cap_chars(l.ble_name.trim(), 64);
+            l.name = cap_chars(l.name.trim(), 64);
+            if l.name.is_empty() {
+                l.name = if !l.ble_name.is_empty() {
+                    l.ble_name.clone()
+                } else {
+                    "LED Strip".to_string()
+                };
+            }
+            let base_id = if !l.id.trim().is_empty() {
+                slug(&l.id)
+            } else {
+                slug(&l.name)
+            };
+            let base_id = if base_id.is_empty() {
+                "light".to_string()
+            } else {
+                cap_chars(&base_id, 48)
+            };
+            let mut unique_id = base_id.clone();
+            let mut n = 2;
+            while !seen_ids.insert(unique_id.clone()) {
+                unique_id = format!("{}-{}", base_id, n);
+                n += 1;
+            }
+            l.id = unique_id;
+            let fam = l.family.trim();
+            l.family = if fam.is_empty() || fam.eq_ignore_ascii_case("auto") {
+                "auto".to_string()
+            } else {
+                cap_chars(fam, 32)
+            };
+            l.spi_chip = l.spi_chip.clamp(1, 20);
+            l.spi_pixels = l.spi_pixels.clamp(1, 1024);
+            l.spi_order = l.spi_order.clamp(1, 12);
+            out.push(l);
+        }
+        c.lights = out;
+        c
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PhoneMicConfig {
@@ -3074,6 +3207,7 @@ pub fn normalize_config(mut c: AgentConfig, stale_ids: Option<&HashSet<String>>)
         .collect();
 
     c.mqtt = MqttConfig::normalized(c.mqtt);
+    c.smart_devices = SmartDevicesConfig::normalized(c.smart_devices);
     c.open_claw = OpenClawConfig::normalized(c.open_claw);
     if !MIC_SOURCES.contains(&c.phone_mic.source.as_str()) {
         c.phone_mic.source = "mic-camcorder".to_string();
@@ -4395,5 +4529,52 @@ mod tests {
         assert_eq!(public["openclaw"]["enabled"], Value::Bool(true));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn smart_devices_config_normalizes_and_omits_peripheral_id_in_public_view() {
+        let cfg = AgentConfig {
+            smart_devices: SmartDevicesConfig {
+                enabled: true,
+                lights: vec![
+                    SmartLightConfig {
+                        id: String::new(),
+                        name: "  Desk Strip  ".to_string(),
+                        peripheral_id: " 11111111-2222-3333-4444-555555555555 ".to_string(),
+                        ble_name: "LEDDMX-03-BDE8".to_string(),
+                        family: "AUTO".to_string(),
+                        auto_connect: true,
+                        spi_chip: 99,
+                        spi_pixels: 5000,
+                        spi_order: 0,
+                    },
+                    // Duplicate peripheral_id should be dropped
+                    SmartLightConfig {
+                        id: "dup".to_string(),
+                        name: "Dup".to_string(),
+                        peripheral_id: "11111111-2222-3333-4444-555555555555".to_string(),
+                        ble_name: "LEDDMX-03-BDE8".to_string(),
+                        ..Default::default()
+                    },
+                ],
+            },
+            ..Default::default()
+        };
+        let norm = normalize_config(cfg, None);
+        assert_eq!(norm.smart_devices.lights.len(), 1);
+        let light = &norm.smart_devices.lights[0];
+        assert_eq!(light.id, "desk-strip");
+        assert_eq!(light.name, "Desk Strip");
+        assert_eq!(light.family, "auto");
+        assert_eq!(light.spi_chip, 20);
+        assert_eq!(light.spi_pixels, 1024);
+        assert_eq!(light.spi_order, 1);
+
+        let public = norm.to_public(None, |_| (None, false), None, false, Some(true));
+        let raw_public = public.to_string();
+        assert!(!raw_public.contains("11111111-2222-3333-4444-555555555555"));
+        assert_eq!(public["smartDevices"]["enabled"], Value::Bool(true));
+        assert_eq!(public["smartDevices"]["lights"][0]["id"], "desk-strip");
+        assert!(public["smartDevices"]["lights"][0].get("peripheralId").is_none());
     }
 }

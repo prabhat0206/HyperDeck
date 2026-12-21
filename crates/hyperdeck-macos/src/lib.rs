@@ -3,6 +3,8 @@ pub mod apps;
 #[cfg(target_os = "macos")]
 pub mod audio;
 #[cfg(target_os = "macos")]
+pub mod ble;
+#[cfg(target_os = "macos")]
 pub mod command_runner;
 #[cfg(target_os = "macos")]
 pub mod dictation;

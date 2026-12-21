@@ -124,6 +124,7 @@ info = {
     "NSHighResolutionCapable": True,
     "NSMicrophoneUsageDescription": "HyperDeck uses the microphone for voice talk with your AI assistant and for phone dictation.",
     "NSAppleEventsUsageDescription": "HyperDeck controls the Dock and running apps from your phone.",
+    "NSBluetoothAlwaysUsageDescription": "HyperDeck uses Bluetooth to discover and control nearby BLE smart lights.",
 }
 with open(info_path, "wb") as f:
     plistlib.dump(info, f, sort_keys=False)

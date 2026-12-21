@@ -32,6 +32,7 @@ use hyperdeck_extras::obs::ObsMonitor;
 use hyperdeck_extras::photos::PhotoFrame;
 use hyperdeck_extras::rule_engine::RuleEngine;
 use hyperdeck_extras::slack::SlackMonitor;
+use hyperdeck_extras::smart_lights::{MockBleTransport, SmartLightsManager};
 use hyperdeck_extras::steam::{SteamLibrary, SteamMonitor};
 use hyperdeck_extras::stocks::{GubaFeed, StockService};
 use hyperdeck_integrations::approvals::ApprovalStore;
@@ -365,6 +366,12 @@ async fn setup_fixture() -> TestFixture {
     let guba = Arc::new(GubaFeed::new());
     let spectrum = SpectrumAnalyzer::new(cfg_store.clone());
     let phone_mic = PhoneMic::new(cfg_store.clone());
+    let smart_lights = SmartLightsManager::with_transport(
+        MockBleTransport::new(),
+        cfg_store.get().smart_devices.clone(),
+        Duration::from_millis(5),
+        Duration::from_millis(0),
+    );
     let rule_engine = RuleEngine::new(
         cfg_store.clone(),
         push.clone(),
@@ -456,6 +463,7 @@ async fn setup_fixture() -> TestFixture {
         guba,
         spectrum,
         phone_mic,
+        smart_lights,
         timings: Arc::new(RequestTimings::default()),
         icon_commit: Arc::new(Mutex::new(())),
         shutdown_notify: shutdown_notify.clone(),
@@ -1728,4 +1736,292 @@ async fn openclaw_settings_redaction_routes_and_voice_endpoints() {
             .unwrap();
         assert_eq!(r_lan.status(), StatusCode::OK, "LAN GET {}", phone_path);
     }
+}
+
+#[tokio::test]
+async fn smart_devices_catalog_widgets_json_parity_and_settings_ui() {
+    let core_widgets = std::fs::read(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../hyperdeck-core/assets/widgets.json"),
+    )
+    .unwrap();
+    let server_widgets = std::fs::read(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/assets/widgets.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        core_widgets, server_widgets,
+        "hyperdeck-core and hyperdeck-server widgets.json copies must stay identical"
+    );
+
+    let fx = setup_fixture().await;
+    let client = tls_client();
+
+    let catalog: Value = client
+        .get(format!("http://127.0.0.1:{}/api/catalog", fx.local_port))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let widgets = catalog["widgets"].as_array().unwrap();
+    assert!(
+        widgets.iter().any(|w| w["type"] == "smart-light" && w["category"] == "Smart Devices"),
+        "smart-light missing from /api/catalog"
+    );
+
+    let js = client
+        .get(format!("http://127.0.0.1:{}/panel/widgets/smart-light.js", fx.local_port))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(js.status(), StatusCode::OK);
+    assert!(js.text().await.unwrap().contains("W['smart-light']"));
+
+    let html = client
+        .get(format!("http://127.0.0.1:{}/", fx.local_port))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains("id=\"bleLightingCard\""));
+    assert!(html.contains("data-area=\"smart\""));
+    assert!(html.contains("s.area.smart"));
+    assert!(html.contains("const STATUS_VALUES = ['weather.city']"));
+}
+
+#[tokio::test]
+async fn smart_devices_routes_security_redaction_and_control_gate() {
+    let fx = setup_fixture().await;
+    let client = tls_client();
+
+    let peripheral_uuid = "11111111-2222-3333-4444-555555555555";
+    let mut cfg = fx.state.cfg.get();
+    cfg.smart_devices.enabled = false;
+    cfg.smart_devices.lights = vec![hyperdeck_core::config::SmartLightConfig {
+        id: "desk-strip".to_string(),
+        name: "Desk Strip".to_string(),
+        peripheral_id: peripheral_uuid.to_string(),
+        ble_name: "LEDDMX-03-BDE8".to_string(),
+        family: "auto".to_string(),
+        auto_connect: false,
+        spi_chip: 1,
+        spi_pixels: 300,
+        spi_order: 1,
+    }];
+    cfg.pages.push(PageConfig {
+        id: "lights".to_string(),
+        title: "Lights".to_string(),
+        enabled: true,
+        widgets: Some(vec![WidgetConfig {
+            id: "sl1".to_string(),
+            widget_type: "smart-light".to_string(),
+            w: 4,
+            h: 4,
+            options: Some(HashMap::from([
+                ("lightId".to_string(), Value::String("desk-strip".to_string())),
+                ("control".to_string(), Value::Bool(false)),
+            ])),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    });
+    let ver = fx.state.cfg.version();
+    let res = client
+        .put(format!("http://127.0.0.1:{}/api/settings", fx.local_port))
+        .header("X-Config-Version", ver.to_string())
+        .json(&cfg)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // /api/config must omit raw peripheralId while keeping safe metadata
+    let public_raw = client
+        .get(format!("http://127.0.0.1:{}/api/config", fx.local_port))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!public_raw.contains(peripheral_uuid));
+    let public_cfg: Value = serde_json::from_str(&public_raw).unwrap();
+    assert_eq!(public_cfg["config"]["smartDevices"]["lights"][0]["id"], "desk-strip");
+
+    // Localhost-only BLE routes succeed locally and are blocked on LAN/USB
+    let local_status = client
+        .get(format!("http://127.0.0.1:{}/api/smart-devices/ble/status", fx.local_port))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(local_status.status(), StatusCode::OK);
+    let local_scan = client
+        .post(format!("http://127.0.0.1:{}/api/smart-devices/ble/scan", fx.local_port))
+        .json(&serde_json::json!({ "timeoutSec": 1.0 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(local_scan.status(), StatusCode::OK);
+    let scan_json: Value = local_scan.json().await.unwrap();
+    assert_eq!(scan_json["devices"][0]["detectedFamily"], "LEDDMX-03-");
+
+    for blocked_path in [
+        "/api/smart-devices/status",
+        "/api/smart-devices/ble/status",
+        "/api/smart-devices/scan",
+        "/api/smart-devices/ble/scan",
+        "/api/smart-devices/lights/desk-strip/connect",
+        "/api/smart-devices/lights/desk-strip/disconnect",
+    ] {
+        let method = if blocked_path.ends_with("status") {
+            reqwest::Method::GET
+        } else {
+            reqwest::Method::POST
+        };
+        let r_lan = client
+            .request(
+                method.clone(),
+                format!("https://127.0.0.1:{}{}", fx.lan_port, blocked_path),
+            )
+            .header("Authorization", "Bearer phone-test-token-1234567890abcdef")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_lan.status(), StatusCode::FORBIDDEN, "LAN {}", blocked_path);
+
+        let r_usb = client
+            .request(
+                method,
+                format!("https://127.0.0.1:{}{}", fx.usb_port, blocked_path),
+            )
+            .header("Authorization", "Bearer usb-test-key-1234567890abcdef123456")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_usb.status(), StatusCode::FORBIDDEN, "USB {}", blocked_path);
+    }
+
+    // Non-loopback command rejects when smartDevices.enabled is false
+    let cmd_disabled = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/smart-devices/lights/desk-strip/command",
+            fx.lan_port
+        ))
+        .header("Authorization", "Bearer phone-test-token-1234567890abcdef")
+        .json(&serde_json::json!({ "action": "power", "on": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cmd_disabled.status(), StatusCode::FORBIDDEN);
+
+    // Enable smartDevices, keep widget control=false -> still 403 over LAN, unknown id -> 404
+    let mut cfg = fx.state.cfg.get();
+    cfg.smart_devices.enabled = true;
+    let ver = fx.state.cfg.version();
+    assert_eq!(
+        client
+            .put(format!("http://127.0.0.1:{}/api/settings", fx.local_port))
+            .header("X-Config-Version", ver.to_string())
+            .json(&cfg)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+
+    let cmd_unknown = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/smart-devices/lights/missing-id/command",
+            fx.lan_port
+        ))
+        .header("Authorization", "Bearer phone-test-token-1234567890abcdef")
+        .json(&serde_json::json!({ "action": "power", "on": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cmd_unknown.status(), StatusCode::NOT_FOUND);
+
+    let cmd_no_opt_in = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/smart-devices/lights/desk-strip/command",
+            fx.lan_port
+        ))
+        .header("Authorization", "Bearer phone-test-token-1234567890abcdef")
+        .json(&serde_json::json!({ "action": "power", "on": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cmd_no_opt_in.status(), StatusCode::FORBIDDEN);
+
+    // Turn control=true on widget -> succeeds over LAN & USB with MockBleTransport
+    let mut cfg = fx.state.cfg.get();
+    cfg.pages
+        .iter_mut()
+        .find(|p| p.id == "lights")
+        .unwrap()
+        .widgets
+        .as_mut()
+        .unwrap()[0]
+        .set_opt("control", Value::Bool(true));
+    let ver = fx.state.cfg.version();
+    assert_eq!(
+        client
+            .put(format!("http://127.0.0.1:{}/api/settings", fx.local_port))
+            .header("X-Config-Version", ver.to_string())
+            .json(&cfg)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+
+    let cmd_ok = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/smart-devices/lights/desk-strip/command",
+            fx.lan_port
+        ))
+        .header("Authorization", "Bearer phone-test-token-1234567890abcdef")
+        .json(&serde_json::json!({ "action": "color", "r": 12, "g": 34, "b": 200 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cmd_ok.status(), StatusCode::OK);
+    let body: Value = cmd_ok.json().await.unwrap();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["light"]["connected"], true);
+    assert_eq!(body["light"]["state"]["power"], true);
+    assert_eq!(body["light"]["state"]["r"], 12);
+    assert_eq!(body["light"]["state"]["g"], 34);
+    assert_eq!(body["light"]["state"]["b"], 200);
+
+    let usb_lights = client
+        .get(format!("https://127.0.0.1:{}/api/smart-devices/lights", fx.usb_port))
+        .header("Authorization", "Bearer usb-test-key-1234567890abcdef123456")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(usb_lights.status(), StatusCode::OK);
+    let lights_json: Value = usb_lights.json().await.unwrap();
+    assert_eq!(lights_json["enabled"], true);
+    assert_eq!(lights_json["control"], true);
+    assert_eq!(lights_json["lights"][0]["id"], "desk-strip");
+
+    let modes_res = client
+        .get(format!(
+            "https://127.0.0.1:{}/api/smart-devices/modes?lightId=desk-strip",
+            fx.lan_port
+        ))
+        .header("Authorization", "Bearer phone-test-token-1234567890abcdef")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(modes_res.status(), StatusCode::OK);
+    let modes_json: Value = modes_res.json().await.unwrap();
+    assert_eq!(modes_json["family"], "LEDDMX-03-");
+    assert!(!modes_json["modes"].as_array().unwrap().is_empty());
 }

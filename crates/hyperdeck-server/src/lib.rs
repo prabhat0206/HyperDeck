@@ -10,6 +10,7 @@ pub mod routes_extras;
 pub mod routes_integrations;
 pub mod routes_macos;
 pub mod routes_push;
+pub mod routes_smart_devices;
 pub mod sse;
 
 use axum::middleware;
@@ -478,6 +479,43 @@ pub fn build_router(state: AppState) -> Router {
             post(routes_extras::post_phone_mic_setup),
         )
         .route("/api/phone-mic/ws", get(routes_extras::ws_phone_mic))
+        // Smart Devices (BLE LED lighting)
+        .route(
+            "/api/smart-devices/status",
+            get(routes_smart_devices::get_status),
+        )
+        .route(
+            "/api/smart-devices/ble/status",
+            get(routes_smart_devices::get_status),
+        )
+        .route(
+            "/api/smart-devices/scan",
+            post(routes_smart_devices::post_scan),
+        )
+        .route(
+            "/api/smart-devices/ble/scan",
+            post(routes_smart_devices::post_scan),
+        )
+        .route(
+            "/api/smart-devices/lights",
+            get(routes_smart_devices::get_lights),
+        )
+        .route(
+            "/api/smart-devices/modes",
+            get(routes_smart_devices::get_modes),
+        )
+        .route(
+            "/api/smart-devices/lights/{id}/connect",
+            post(routes_smart_devices::post_connect),
+        )
+        .route(
+            "/api/smart-devices/lights/{id}/disconnect",
+            post(routes_smart_devices::post_disconnect),
+        )
+        .route(
+            "/api/smart-devices/lights/{id}/command",
+            post(routes_smart_devices::post_command),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             request_timing_middleware,

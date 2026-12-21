@@ -31,6 +31,7 @@ use hyperdeck_extras::rule_engine::{
     FrontAppFn, IdleSecFn, ProcessSetFn, RuleEngine, RuleShortcutRunFn, RuleShortcutStateFn,
 };
 use hyperdeck_extras::slack::SlackMonitor;
+use hyperdeck_extras::smart_lights::SmartLightsManager;
 use hyperdeck_extras::steam::{SteamLibrary, SteamMonitor};
 use hyperdeck_extras::stocks::{GubaFeed, StockService};
 use hyperdeck_integrations::approvals::ApprovalStore;
@@ -751,6 +752,8 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
     let stocks = StockService::new(cfg_store.clone());
     let guba = Arc::new(GubaFeed::new());
     let spectrum = SpectrumAnalyzer::new(cfg_store.clone());
+    let smart_lights = SmartLightsManager::new(cfg_store.get().smart_devices.clone());
+    smart_lights.spawn_auto_connect();
 
     let idle_fn: IdleSecFn = {
         let i = idle.clone();
@@ -876,6 +879,7 @@ async fn start_agent(cli: &CliArgs, paths: &AppPaths) -> RunningAgent {
         guba,
         spectrum,
         phone_mic,
+        smart_lights,
         timings: Arc::new(RequestTimings::default()),
         icon_commit: Arc::new(Mutex::new(())),
         shutdown_notify: shutdown_notify.clone(),
@@ -1083,6 +1087,7 @@ async fn stop_agent(running: RunningAgent) {
     state.steam.stop();
     state.slack.stop();
     state.device_batteries.stop();
+    state.smart_lights.shutdown().await;
 }
 
 fn main() {
