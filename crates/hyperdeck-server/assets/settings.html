@@ -171,6 +171,13 @@ textarea { width: 100%; resize: vertical; }
 .pair-qr img { width: min(260px, 100%); aspect-ratio: 1; background: #fff; border-radius: 12px; padding: 6px; }
 .pair-qr.expired img { opacity: .15; }
 .modal-box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; width: min(1000px, 100%); max-height: 90vh; overflow-y: auto; }
+/* In-page yes/no question (askConfirm): above every other sheet, so it can be asked from any of them. */
+.confirm { z-index: 70; }
+.confirm .modal-box { width: min(440px, 100%); padding: 20px 22px; }
+.confirm-title { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.confirm-msg { margin: 0; white-space: pre-wrap; line-height: 1.45; overflow-wrap: anywhere; }
+.btn.primary.danger { background: var(--danger); color: #fff; }
+.btn.primary.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 88%, #000); }
 .tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
 .tpl { display: flex; flex-direction: column; gap: 4px; text-align: start; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; }
 .tpl:hover { border-color: var(--accent); }
@@ -885,6 +892,7 @@ html.mac-ui .btn.primary {
   color: var(--btn-primary-ink, var(--accent-ink));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 3px 10px rgba(0, 0, 0, 0.22);
 }
+html.mac-ui .btn.primary.danger { background: var(--danger); color: #fff; }
 html.mac-ui input[type=text],
 html.mac-ui input[type=number],
 html.mac-ui input[type=time],
@@ -1253,6 +1261,7 @@ html.mac-x.mac-x.mac-x .btn:active { transform: scale(.97); filter: brightness(.
 html.mac-x.mac-x.mac-x .btn.sm { height: 24px; min-height: 24px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
 html.mac-x.mac-x.mac-x .btn.primary { background: var(--accent); color: var(--accent-ink); box-shadow: 0 .5px 1.5px rgba(0, 0, 0, .2); }
 html.mac-x.mac-x.mac-x .btn.danger { color: var(--danger); }
+html.mac-x.mac-x.mac-x .btn.primary.danger { background: var(--danger); color: #fff; }
 html.mac-x.mac-x.mac-x .icon-btn { border-radius: 6px; border: 0; background: transparent; }
 html.mac-x.mac-x.mac-x .icon-btn:hover { background: var(--x-fill); }
 html.mac-x.mac-x.mac-x .seg {
@@ -2126,6 +2135,7 @@ html.mac-x.mac-x.mac-x .insp-empty .hint { font-size: 12px; }
 
 <div class="toast" id="toast"></div>
 <div class="modal" id="modal" hidden><div class="modal-box"><div id="modalBody"></div><div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="modalClose" data-i18n="s.cancel">Cancel</button></div></div></div>
+<div class="modal confirm" id="confirm" hidden><div class="modal-box" role="alertdialog" aria-modal="true" aria-describedby="confirmMsg"><div id="confirmBody"></div></div></div>
 <div class="wg-modal" id="widgetGallery" hidden>
   <div class="wg-sheet" role="dialog" aria-modal="true" aria-label="Widget Gallery">
     <aside class="wg-side">
@@ -2433,6 +2443,41 @@ function toast(msg, err = false) {
   clearTimeout(toast.t);
   t.setAttribute('role', err ? 'alert' : 'status');
   toast.t = setTimeout(() => (t.className = 'toast' + (err ? ' err' : '')), err ? 6000 : 2800);
+}
+// A yes/no question asked in the page. window.confirm() must not be used here: the Settings app window
+// (Tauri / wry on WKWebView) has no handler for JavaScript dialogs, so a native confirm never shows and
+// answers "cancel" at once, which made every delete button do nothing in the app. Resolves true for the
+// OK button, false for Cancel, Escape or a click outside the box. `danger` paints the OK button red and
+// starts the focus on Cancel, as macOS does for destructive questions.
+function askConfirm(message, { ok = tc('OK'), cancel = t('s.cancel'), danger = false, title = '' } = {}) {
+  return new Promise((resolve) => {
+    const box = $('confirm');
+    const prev = document.activeElement;
+    const okBtn = h('button', { class: 'btn primary' + (danger ? ' danger' : ''), type: 'button' }, ok);
+    const cancelBtn = h('button', { class: 'btn', type: 'button' }, cancel);
+    const done = (v) => {
+      box.hidden = true;
+      box.onclick = null;
+      box.removeEventListener('keydown', onKey);
+      $('confirmBody').replaceChildren();
+      if (prev && document.contains(prev)) prev.focus?.();
+      resolve(v);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); done(false); return; }
+      if (e.key === 'Tab') { e.preventDefault(); (document.activeElement === okBtn ? cancelBtn : okBtn).focus(); }
+    };
+    okBtn.onclick = () => done(true);
+    cancelBtn.onclick = () => done(false);
+    box.onclick = (e) => { if (e.target === box) done(false); };
+    $('confirmBody').replaceChildren(
+      ...(title ? [h('h3', { class: 'confirm-title' }, title)] : []),
+      h('p', { class: 'confirm-msg', id: 'confirmMsg' }, message),
+      h('div', { class: 'row', style: { justifyContent: 'flex-end', gap: '8px', marginTop: '16px' } }, cancelBtn, okBtn));
+    box.hidden = false;
+    box.addEventListener('keydown', onKey);
+    (danger ? cancelBtn : okBtn).focus();
+  });
 }
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
 function setPath(o, p, v) {
@@ -2891,8 +2936,9 @@ function renderPageEditor() {
         h('select', { onchange: (e) => { p.idleSec = e.target.value === '' ? null : +e.target.value; changed(); } },
           ...[['', `${tc('default')} (${fmtIdle(cfg.display.idleReturnSec ?? 90)})`], ['0', tc('never')], ['30', tcv('{n} s', { n: 30 })], ['60', tcv('{n} min', { n: 1 })], ['120', tcv('{n} min', { n: 2 })], ['300', tcv('{n} min', { n: 5 })], ['900', tcv('{n} min', { n: 15 })], ['3600', tc('1 hour')]]
             .map(([v, l]) => h('option', { value: v, selected: String(p.idleSec ?? '') === v }, l)))),
-      h('button', { class: 'btn sm danger', disabled: cfg.pages.length === 1, onclick: () => {
-        if (!confirm(t('s.js.deletePageConfirm', { title: p.title }))) return;
+      h('button', { class: 'btn sm danger', disabled: cfg.pages.length === 1, onclick: async () => {
+        if (!await askConfirm(t('s.js.deletePageConfirm', { title: p.title }), { ok: t('s.js.deletePage'), danger: true })) return;
+        if (cfg.pages[selPage] !== p) return; // the page list changed while the question was open
         cfg.pages.splice(selPage, 1); selWidget = -1; renderPages(); changed();
       } }, t('s.js.deletePage'))),
     h('div', { class: 'row', style: { gap: '10px', alignItems: 'center' } },
@@ -4238,10 +4284,12 @@ async function importPages() {
     const list = risky.flatMap((w) => w.type === 'command'
       ? [cut('Command (Windows)', w.options.command), cut('Command (Linux / macOS)', w.options.commandUnix)].filter(Boolean)
       : [`• Custom HTML (${String(w.options.html).length} characters)`]).join('\n');
-    const keep = confirm(tcv('This file contains {n} widget(s) that run code on this computer:\n\n{list}\n\nOK = import them as they are (only if you trust the file)\nCancel = import them empty', { n: risky.length, list }));
+    const keep = await askConfirm(tcv('This file contains {n} widget(s) that run code on this computer:\n\n{list}\n\nImport them only if you trust the file.', { n: risky.length, list }),
+      { title: tc('Widgets that run code'), ok: tc('Import as they are'), cancel: tc('Import them empty'), danger: true });
     if (!keep) for (const w of risky) { w.options = { ...w.options }; delete w.options.command; delete w.options.commandUnix; if (w.type === 'html') w.options.html = ''; }
   }
-  const replace = cfg.pages.length && confirm(tcv('Import {n} page(s).\n\nOK = replace all {total} current pages\nCancel = add them after the current pages', { n: clean.length, total: cfg.pages.length }));
+  const replace = cfg.pages.length > 0 && await askConfirm(tcv('Import {n} page(s).', { n: clean.length }),
+    { title: t('s.js.import'), ok: tcv('Replace all {total} pages', { total: cfg.pages.length }), cancel: tc('Add after current pages'), danger: true });
   if (replace) cfg.pages = clean; else cfg.pages.push(...clean);
   selPage = replace ? 0 : cfg.pages.length - clean.length;
   selWidget = -1;
@@ -4253,7 +4301,7 @@ $('uploadJson').onclick = async () => {
   const text = await pickFile();
   if (text == null) return;
   try { JSON.parse(text); } catch (e) { $('jsonErr').textContent = e.message; return; }
-  if (!confirm(t('s.js.replaceAll'))) return;
+  if (!await askConfirm(t('s.js.replaceAll'), { ok: tc('Replace'), danger: true })) return;
   $('json').value = text;
   $('applyJson').click();
 };
@@ -4552,8 +4600,8 @@ function renderVoiceAvatar() {
     name.oninput = () => { item.label = name.value; changed(); };
     name.onchange = () => renderVoiceAvatar();
     const del = vaEl('button', { className: 'btn sm', type: 'button', textContent: 'Delete' });
-    del.onclick = () => {
-      if (confirm(`Delete "${item.label}" from this Mac?`)) sendAvatar(kind, 'DELETE', null, item.id);
+    del.onclick = async () => {
+      if (await askConfirm(tcv('Delete "{name}" from this Mac?', { name: item.label }), { ok: tc('Delete'), danger: true })) sendAvatar(kind, 'DELETE', null, item.id);
     };
     const kids = [vaEl('div', { className: 'field', style: 'margin:0;min-width:180px;flex:1' }, vaEl('label', { textContent: kind === 'character' ? '3D character' : 'Background' }), name)];
     if (kind === 'character') {
@@ -5653,9 +5701,11 @@ function moveKey(d) {
   [cfg.shortcuts[selKey], cfg.shortcuts[j]] = [cfg.shortcuts[j], cfg.shortcuts[selKey]];
   selKey = j; renderDeck(); changed();
 }
-function delKey() {
+async function delKey() {
   const s = cfg.shortcuts[selKey];
-  if (!confirm(`Delete "${s.label}"?`)) return;
+  if (!s) return;
+  if (!await askConfirm(tcv('Delete "{name}"?', { name: s.label }), { ok: t('s.r.del'), danger: true })) return;
+  if (cfg.shortcuts[selKey] !== s) return; // the list changed while the question was open
   cfg.shortcuts.splice(selKey, 1);
   // a key that cycles through the deleted one no longer lists it (the select would otherwise show another key for it)
   for (const o of cfg.shortcuts) if (Array.isArray(o.cycle)) o.cycle = o.cycle.filter((id) => id !== s.id);
@@ -6866,7 +6916,7 @@ $('whNotify').onclick = whTry(() => postJson('/api/notify', { title: 'HyperDeck'
 $('whPush').onclick = whTry(() => postJson('/api/push/demo', { value: Math.round(Math.random() * 100), unit: '%', sub: tc('sent ') + new Date().toLocaleTimeString() }), 'Pushed "demo"');
 $('whRefresh').onclick = whTry(() => postJson('/api/refresh'), 'The panel refreshes');
 $('whReload').onclick = whTry(() => postJson('/api/refresh?reload=1'), 'The panel reloads');
-$('whClear').onclick = async () => { if (!confirm(t('s.js.deletePushed'))) return; await fetch('/api/push', { method: 'DELETE' }); loadPushed(); };
+$('whClear').onclick = async () => { if (!await askConfirm(t('s.js.deletePushed'), { ok: t('s.r.del'), danger: true })) return; await fetch('/api/push', { method: 'DELETE' }); loadPushed(); };
 setInterval(loadPushed, 4000);
 $('citySearch').onkeydown = (e) => { if (e.key === 'Enter') searchCity(); };
 $('applyJson').onclick = () => {
