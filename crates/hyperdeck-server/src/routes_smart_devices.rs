@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
+use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -170,12 +171,120 @@ pub async fn post_disconnect(
     }
 }
 
+fn parse_bool_param(q: &HashMap<String, String>, key: &str) -> Result<bool, SmartLightError> {
+    let raw = q
+        .get(key)
+        .map(String::as_str)
+        .ok_or_else(|| SmartLightError::InvalidCommand(format!("Missing '{key}' parameter")))?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Ok(true),
+        "0" | "false" | "off" | "no" => Ok(false),
+        _ => Err(SmartLightError::InvalidCommand(format!(
+            "Invalid boolean '{key}': {raw}"
+        ))),
+    }
+}
+
+fn parse_u8_param(q: &HashMap<String, String>, key: &str) -> Result<u8, SmartLightError> {
+    let raw = q
+        .get(key)
+        .map(String::as_str)
+        .ok_or_else(|| SmartLightError::InvalidCommand(format!("Missing '{key}' parameter")))?;
+    raw.trim()
+        .parse::<u8>()
+        .map_err(|_| SmartLightError::InvalidCommand(format!("Invalid u8 '{key}': {raw}")))
+}
+
+fn parse_u16_param(q: &HashMap<String, String>, key: &str) -> Result<u16, SmartLightError> {
+    let raw = q
+        .get(key)
+        .map(String::as_str)
+        .ok_or_else(|| SmartLightError::InvalidCommand(format!("Missing '{key}' parameter")))?;
+    raw.trim()
+        .parse::<u16>()
+        .map_err(|_| SmartLightError::InvalidCommand(format!("Invalid u16 '{key}': {raw}")))
+}
+
+fn command_from_query(q: &HashMap<String, String>) -> Result<LightCommand, SmartLightError> {
+    let action = q
+        .get("action")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SmartLightError::InvalidCommand("Missing command payload".to_string()))?;
+    match action {
+        "power" => Ok(LightCommand::Power {
+            on: parse_bool_param(q, "on")?,
+        }),
+        "toggle" => Ok(LightCommand::Toggle),
+        "color" => Ok(LightCommand::Color {
+            r: parse_u8_param(q, "r")?,
+            g: parse_u8_param(q, "g")?,
+            b: parse_u8_param(q, "b")?,
+            w: if q.contains_key("w") {
+                parse_u8_param(q, "w")?
+            } else {
+                0xFF
+            },
+        }),
+        "brightness" => Ok(LightCommand::Brightness {
+            value: parse_u8_param(q, "value")?,
+        }),
+        "white" => Ok(LightCommand::White {
+            warm: parse_u8_param(q, "warm")?,
+            cool: parse_u8_param(q, "cool")?,
+        }),
+        "mode" => Ok(LightCommand::Mode {
+            mode: parse_u8_param(q, "mode")?,
+        }),
+        "speed" => Ok(LightCommand::Speed {
+            value: parse_u8_param(q, "value")?,
+        }),
+        "direction" => Ok(LightCommand::Direction {
+            reverse: parse_bool_param(q, "reverse")?,
+        }),
+        "playPause" => Ok(LightCommand::PlayPause {
+            playing: parse_bool_param(q, "playing")?,
+        }),
+        "micMode" => Ok(LightCommand::MicMode {
+            mode: parse_u8_param(q, "mode")?,
+        }),
+        "micSensitivity" => Ok(LightCommand::MicSensitivity {
+            value: parse_u8_param(q, "value")?,
+        }),
+        "spi" => Ok(LightCommand::Spi {
+            pixels: parse_u16_param(q, "pixels")?,
+            order: parse_u8_param(q, "order")?,
+            chip: parse_u8_param(q, "chip")?,
+        }),
+        other => Err(SmartLightError::InvalidCommand(format!(
+            "Unknown light action: {other}"
+        ))),
+    }
+}
+
 pub async fn post_command(
     State(state): State<AppState>,
     Extension(meta): Extension<ListenerMeta>,
     Path(id): Path<String>,
-    Json(cmd): Json<LightCommand>,
+    Query(query): Query<HashMap<String, String>>,
+    body: Bytes,
 ) -> Response {
+    let cmd = if !body.is_empty() {
+        match serde_json::from_slice::<LightCommand>(&body) {
+            Ok(c) => c,
+            Err(err) => {
+                return map_error(SmartLightError::InvalidCommand(format!(
+                    "Invalid light command JSON: {err}"
+                )));
+            }
+        }
+    } else {
+        match command_from_query(&query) {
+            Ok(c) => c,
+            Err(err) => return map_error(err),
+        }
+    };
+
     let cfg = state.cfg.get();
     if !cfg.smart_devices.enabled {
         return map_error(SmartLightError::Disabled);

@@ -32,13 +32,17 @@ async function fetchModes(family) {
 async function postCommand(lightId, payload) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 8000);
+  // Query parameters instead of a JSON body: the Android WebView /agent/* proxy drops POST bodies.
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(payload || {})) {
+    if (v !== undefined && v !== null) qs.set(k, String(v));
+  }
   try {
-    const r = await fetch(`${API}/smart-devices/lights/${encodeURIComponent(lightId)}/command`, {
+    const r = await fetch(`${API}/smart-devices/lights/${encodeURIComponent(lightId)}/command?${qs.toString()}`, {
       method: 'POST',
       cache: 'no-store',
       signal: ctl.signal,
-      headers: { ...PANEL_HEADERS, 'Content-Type': 'application/json', 'X-PhoneBox-Timeout': '8000' },
-      body: JSON.stringify(payload),
+      headers: { ...PANEL_HEADERS, 'X-PhoneBox-Timeout': '8000' },
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.ok === false) {

@@ -1999,6 +1999,21 @@ async fn smart_devices_routes_security_redaction_and_control_gate() {
     assert_eq!(body["light"]["state"]["g"], 34);
     assert_eq!(body["light"]["state"]["b"], 200);
 
+    // Query-parameter command (empty POST body, as sent by Android WebView proxy) also succeeds
+    let cmd_query_ok = client
+        .post(format!(
+            "https://127.0.0.1:{}/api/smart-devices/lights/desk-strip/command?action=brightness&value=42",
+            fx.usb_port
+        ))
+        .header("Authorization", "Bearer usb-test-key-1234567890abcdef123456")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cmd_query_ok.status(), StatusCode::OK);
+    let q_body: Value = cmd_query_ok.json().await.unwrap();
+    assert_eq!(q_body["ok"], true);
+    assert_eq!(q_body["light"]["state"]["brightness"], 42);
+
     let usb_lights = client
         .get(format!("https://127.0.0.1:{}/api/smart-devices/lights", fx.usb_port))
         .header("Authorization", "Bearer usb-test-key-1234567890abcdef123456")
