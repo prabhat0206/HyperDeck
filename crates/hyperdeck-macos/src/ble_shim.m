@@ -270,7 +270,7 @@ static PBBleBridge *g_ble_bridge = nil;
         @"initialized" : @YES,
         @"authorization" : pb_ble_auth_string(),
         @"state" : pb_ble_state_string(st),
-        @"ready" : @(st == CBManagerStatePoweredOn),
+        @"ready" : (st == CBManagerStatePoweredOn ? @YES : @NO),
     };
 }
 
@@ -395,8 +395,8 @@ static PBBleBridge *g_ble_bridge = nil;
         if (existing && existing.peripheral.state == CBPeripheralStateConnected && existing.ffe1 != nil) {
             return @{
                 @"ok" : @YES,
-                @"writeWithoutResponse" : @(existing.writeWithoutResponse),
-                @"writeWithResponse" : @(existing.writeWithResponse),
+                @"writeWithoutResponse" : (existing.writeWithoutResponse ? @YES : @NO),
+                @"writeWithResponse" : (existing.writeWithResponse ? @YES : @NO),
                 @"name" : existing.name ?: @"",
             };
         }
@@ -468,8 +468,8 @@ static PBBleBridge *g_ble_bridge = nil;
 
     return @{
         @"ok" : @YES,
-        @"writeWithoutResponse" : @(wnr),
-        @"writeWithResponse" : @(wwr),
+        @"writeWithoutResponse" : (wnr ? @YES : @NO),
+        @"writeWithResponse" : (wwr ? @YES : @NO),
         @"name" : name,
     };
 }
@@ -630,6 +630,9 @@ static PBBleBridge *g_ble_bridge = nil;
     if (!uuidStr) return;
 
     NSString *localName = advertisementData[CBAdvertisementDataLocalNameKey];
+    if (localName && ![localName isKindOfClass:[NSString class]]) {
+        localName = nil;
+    }
     NSString *name = (localName && [localName length] > 0) ? localName : (peripheral.name ?: @"");
     NSArray<CBUUID *> *serviceUuids = advertisementData[CBAdvertisementDataServiceUUIDsKey];
     NSMutableArray *svcStrings = [NSMutableArray array];
@@ -659,12 +662,13 @@ static PBBleBridge *g_ble_bridge = nil;
                 NSArray *bestSvcs = [svcStrings count] > 0 ? svcStrings : (prev[@"services"] ?: @[]);
                 int rssiVal = RSSI ? [RSSI intValue] : -100;
                 if (rssiVal == 127) rssiVal = -100;
+                BOOL anyFfe0 = hasFfe0 || [prev[@"hasFfe0"] boolValue];
                 _scanResults[uuidStr] = @{
                     @"peripheralId" : uuidStr,
                     @"name" : bestName,
                     @"rssi" : @(rssiVal),
                     @"services" : bestSvcs,
-                    @"hasFfe0" : @(hasFfe0 || [prev[@"hasFfe0"] boolValue]),
+                    @"hasFfe0" : (anyFfe0 ? @YES : @NO),
                 };
             }
         }

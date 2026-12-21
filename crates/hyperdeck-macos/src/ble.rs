@@ -103,13 +103,20 @@ fn take_cstr(ptr: *mut c_char) -> Option<String> {
 
 pub fn adapter_status(init_if_needed: bool) -> BleAdapterStatus {
     let raw = take_cstr(unsafe { pb_ble_status_json(if init_if_needed { 1 } else { 0 }) });
-    raw.and_then(|s| serde_json::from_str::<BleAdapterStatus>(&s).ok())
-        .unwrap_or(BleAdapterStatus {
+    match raw {
+        Some(s) => serde_json::from_str::<BleAdapterStatus>(&s).unwrap_or_else(|err| BleAdapterStatus {
+            initialized: false,
+            authorization: "error".to_string(),
+            state: format!("parse_error: {err}"),
+            ready: false,
+        }),
+        None => BleAdapterStatus {
             initialized: false,
             authorization: "unknown".to_string(),
             state: "unknown".to_string(),
             ready: false,
-        })
+        },
+    }
 }
 
 pub fn scan_devices(timeout_sec: f64, include_all: bool) -> Result<Vec<BleDiscoveredDevice>, String> {
@@ -208,7 +215,9 @@ mod tests {
 
     #[test]
     fn status_query_without_init_does_not_prompt_or_panic() {
-        let st = adapter_status(false);
+        let raw = take_cstr(unsafe { pb_ble_status_json(0) }).expect("status json");
+        let st: BleAdapterStatus =
+            serde_json::from_str(&raw).expect("status json must parse with strict bools");
         assert!(!st.authorization.is_empty());
         assert!(!st.state.is_empty());
     }
