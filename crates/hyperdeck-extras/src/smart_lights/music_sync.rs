@@ -77,10 +77,159 @@ fn scale_rgb(rgb: [u8; 3], brightness_pct: f32) -> (u8, u8, u8) {
     )
 }
 
+pub fn rgb_to_hsl(rgb: [u8; 3]) -> (f32, f32, f32) {
+    let r = (rgb[0] as f32) / 255.0;
+    let g = (rgb[1] as f32) / 255.0;
+    let b = (rgb[2] as f32) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = 0.5 * (max + min);
+    let d = max - min;
+    if d < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let mut h = if (max - r).abs() < 1e-6 {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if (max - g).abs() < 1e-6 {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h = (h * 60.0).rem_euclid(360.0);
+    (h, s.clamp(0.0, 1.0), l.clamp(0.0, 1.0))
+}
+
+pub fn hsl_to_rgb(h_deg: f32, s: f32, l: f32) -> [u8; 3] {
+    let s = s.clamp(0.0, 1.0);
+    let l = l.clamp(0.0, 1.0);
+    if s < 1e-6 {
+        let v = (l * 255.0).round().clamp(0.0, 255.0) as u8;
+        return [v, v, v];
+    }
+    let h = h_deg.rem_euclid(360.0) / 360.0;
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let hue_ch = |t: f32| -> f32 {
+        let t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    [
+        (hue_ch(h + 1.0 / 3.0) * 255.0).round().clamp(0.0, 255.0) as u8,
+        (hue_ch(h) * 255.0).round().clamp(0.0, 255.0) as u8,
+        (hue_ch(h - 1.0 / 3.0) * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]
+}
+
+pub fn shift_hsl(rgb: [u8; 3], hue_delta_deg: f32, sat_scale: f32, light_lift: f32) -> [u8; 3] {
+    let (h, s, l) = rgb_to_hsl(rgb);
+    if s < 0.06 {
+        // Preserve near-neutral whites/grays without inventing spurious hue tint.
+        let l2 = (l + (1.0 - l) * light_lift.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        return hsl_to_rgb(h, s, l2);
+    }
+    let h2 = (h + hue_delta_deg).rem_euclid(360.0);
+    let s2 = (s * sat_scale).clamp(0.0, 1.0);
+    let l2 = (l + (0.92 - l).max(0.0) * light_lift.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    hsl_to_rgb(h2, s2, l2)
+}
+
+/// 2-stage ADSR audio envelope:
+/// - Fast Attack snaps to peaks and beat transients
+/// - Decay settles peak punch swiftly toward the rolling Sustain body
+/// - Release glides cleanly down to 0 during silence/breakdowns
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AdsrEnvelope {
+    pub peak: f32,
+    pub sustain: f32,
+    pub baseline: f32,
+    decay_hold: u8,
+}
+
+impl AdsrEnvelope {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn step(
+        &mut self,
+        target: f32,
+        beat: bool,
+        beat_strength: f32,
+        punch: f32,
+        smoothing_pct: u8,
+        quiet: bool,
+    ) -> f32 {
+        let sm = (smoothing_pct.min(95) as f32) / 100.0;
+        let attack = 0.86 - 0.42 * sm;
+        let sustain_up = 0.48 - 0.28 * sm;
+        let decay = 0.36 - 0.22 * sm;
+        let release = 0.48 - 0.38 * sm;
+
+        if quiet {
+            self.decay_hold = 0;
+            self.peak = (self.peak * (1.0 - release)).clamp(0.0, 1.0);
+            self.sustain = (self.sustain * (1.0 - release)).clamp(0.0, 1.0);
+            self.baseline = (self.baseline * 0.96).clamp(0.0, 1.0);
+            return self.peak.max(self.sustain);
+        }
+
+        let target = target.clamp(0.0, 1.0);
+        // Slow ~4s rolling baseline for drop contrast
+        self.baseline = (self.baseline * 0.975 + target * 0.025).clamp(0.0, 1.0);
+
+        if target >= self.sustain {
+            self.sustain += (target - self.sustain) * sustain_up;
+        } else {
+            self.sustain += (target - self.sustain) * (release * 0.65);
+        }
+
+        let transient = if beat {
+            (target + (0.20 + 0.55 * punch) * beat_strength.max(0.45)).clamp(0.0, 1.0)
+        } else {
+            target
+        };
+
+        if beat || transient >= self.peak {
+            if beat {
+                self.decay_hold = 2; // Hold crisp attack peak briefly (~66ms) before decay
+            }
+            self.peak += (transient - self.peak) * attack;
+        } else if self.decay_hold > 0 {
+            self.decay_hold -= 1;
+        } else {
+            // Decay swiftly toward sustain floor, then release smoothly with sustain
+            let floor = self.sustain.min(self.peak);
+            self.peak += (floor - self.peak) * decay;
+        }
+
+        // Subtle lift when energy surges above rolling 4s baseline (buildup -> drop contrast)
+        let contrast = ((target - self.baseline).max(0.0) * 0.22 * punch).clamp(0.0, 0.18);
+        (self.peak.max(self.sustain) + contrast).clamp(0.0, 1.0)
+    }
+}
+
 pub struct MusicSyncEngine {
     config: SmartLightMusicSyncConfig,
     primary_rgb: [u8; 3],
     palette_rgb: Vec<[u8; 3]>,
+    adsr: AdsrEnvelope,
     env_level: f32,
     env_bass: f32,
     env_mid: f32,
@@ -106,6 +255,7 @@ impl MusicSyncEngine {
             config: norm,
             primary_rgb,
             palette_rgb,
+            adsr: AdsrEnvelope::default(),
             env_level: 0.0,
             env_bass: 0.0,
             env_mid: 0.0,
@@ -134,6 +284,7 @@ impl MusicSyncEngine {
     }
 
     pub fn reset_stream(&mut self) {
+        self.adsr.reset();
         self.env_level = 0.0;
         self.env_bass = 0.0;
         self.env_mid = 0.0;
@@ -153,8 +304,8 @@ impl MusicSyncEngine {
         effective_delay_ms: u16,
     ) -> Option<SyncOutputFrame> {
         let sm = (self.config.smoothing.min(95) as f32) / 100.0;
-        let attack = 0.72 - 0.45 * sm;
-        let release = 0.42 - 0.34 * sm;
+        let attack = 0.78 - 0.45 * sm;
+        let release = 0.48 - 0.36 * sm;
 
         let follow = |cur: f32, target: f32| -> f32 {
             let k = if target >= cur { attack } else { release };
@@ -167,7 +318,7 @@ impl MusicSyncEngine {
             self.env_bass = follow(self.env_bass, 0.0);
             self.env_mid = follow(self.env_mid, 0.0);
             self.env_treble = follow(self.env_treble, 0.0);
-            self.beat_flash *= 0.65;
+            self.beat_flash *= 0.55;
             self.last_beat = false;
         } else {
             let sens = (self.config.sensitivity.clamp(10, 200) as f32) / 100.0;
@@ -184,7 +335,7 @@ impl MusicSyncEngine {
                     self.crossfade = 0.0;
                 }
             } else {
-                self.beat_flash *= 0.74 - 0.14 * sm;
+                self.beat_flash *= 0.72 - 0.14 * sm;
             }
             self.last_beat = analysis.beat;
         }
@@ -195,8 +346,15 @@ impl MusicSyncEngine {
             % std::f32::consts::TAU;
 
         let punch = (self.config.beat_punch.min(100) as f32) / 100.0;
-        let energy = (0.55 * self.env_bass + 0.30 * self.env_level + (0.2 + 0.55 * punch) * self.beat_flash)
-            .clamp(0.0, 1.0);
+        let raw_target = (0.62 * self.env_bass + 0.38 * self.env_level).clamp(0.0, 1.0);
+        let energy = self.adsr.step(
+            raw_target,
+            !quiet && analysis.beat,
+            analysis.beat_strength,
+            punch,
+            self.config.smoothing,
+            quiet,
+        );
         self.last_level_pct = (energy * 100.0).round().clamp(0.0, 100.0) as u8;
 
         let floor = self.config.floor_brightness.min(90) as f32;
@@ -204,40 +362,57 @@ impl MusicSyncEngine {
         let gamma = energy.powf(1.35);
         let bri_pct = (floor + (max_b - floor) * gamma).clamp(0.0, 100.0);
 
+        // Organic HSL hue-shift modulation tied to spectral balance & shimmer phase
+        let hue_drift = if quiet {
+            0.0
+        } else {
+            self.shimmer_phase.sin() * (5.0 + 7.0 * self.env_treble)
+                + (self.env_mid - self.env_bass) * 9.0
+        };
+        let sat_boost = if quiet {
+            1.0
+        } else {
+            1.0 + 0.12 * self.env_mid
+        };
+
         let mode = normalize_music_sync_mode(&self.config.mode);
         let raw_frame = match mode.as_str() {
             "effectModulate" => SyncOutputFrame::Brightness(bri_pct.round() as u8),
             "pulse" => {
-                let (r, g, b) = scale_rgb(self.primary_rgb, bri_pct);
+                let shifted = shift_hsl(self.primary_rgb, hue_drift * 0.45, sat_boost, 0.0);
+                let (r, g, b) = scale_rgb(shifted, bri_pct);
                 SyncOutputFrame::Rgb(r, g, b)
             }
             "singleDynamic" => {
-                // Multi-layered dynamics anchored to the user's single primaryColor:
-                // bass drives body swell, mid/treble add organic shimmer, and beats punch brightness + crisp highlight.
+                // Multi-layered ADSR + HSL dynamics anchored to the user's single primaryColor:
+                // ADSR body swell + mid/treble shimmer + HSL hue drift + beat highlight lift.
                 let shimmer = if quiet {
                     0.0
                 } else {
                     (0.5 + 0.5 * self.shimmer_phase.sin()) * (0.14 * self.env_mid + 0.24 * self.env_treble)
                 };
-                let dyn_energy = (0.55 * self.env_bass
-                    + 0.25 * self.env_level
-                    + shimmer
-                    + (0.25 + 0.65 * punch) * self.beat_flash)
-                    .clamp(0.0, 1.0);
+                let dyn_energy = (energy + shimmer * 0.45).clamp(0.0, 1.0);
                 let dyn_bri = (floor + (max_b - floor) * dyn_energy.powf(1.25)).clamp(0.0, 100.0);
-                let highlight = (self.beat_flash * punch * 0.42 + self.env_treble * punch * 0.14).clamp(0.0, 0.48);
-                let tinted = lerp_rgb(self.primary_rgb, [255, 255, 255], highlight);
-                let (r, g, b) = scale_rgb(tinted, dyn_bri);
+                let highlight = (self.beat_flash * punch * 0.36 + self.env_treble * punch * 0.12)
+                    .clamp(0.0, 0.44);
+                let shifted = shift_hsl(
+                    self.primary_rgb,
+                    hue_drift * (0.7 + 0.5 * punch),
+                    sat_boost,
+                    highlight,
+                );
+                let (r, g, b) = scale_rgb(shifted, dyn_bri);
                 SyncOutputFrame::Rgb(r, g, b)
             }
             "singleFlash" => {
-                // Low ambient base with snappy transient flashes on beats/drops
-                let flash_energy = (0.15 * self.env_bass + (0.45 + 0.55 * punch) * self.beat_flash)
+                // Low ambient base with snappy ADSR transient flashes on beats/drops
+                let transient = (self.adsr.peak - self.adsr.sustain * 0.5).max(0.0);
+                let flash_energy = (0.12 * self.env_bass + (0.45 + 0.55 * punch) * self.beat_flash.max(transient))
                     .clamp(0.0, 1.0);
                 let flash_bri = (floor + (max_b - floor) * flash_energy.powf(1.1)).clamp(0.0, 100.0);
                 let highlight = (self.beat_flash * punch * 0.35).clamp(0.0, 0.35);
-                let tinted = lerp_rgb(self.primary_rgb, [255, 255, 255], highlight);
-                let (r, g, b) = scale_rgb(tinted, flash_bri);
+                let shifted = shift_hsl(self.primary_rgb, hue_drift * 0.35, sat_boost, highlight);
+                let (r, g, b) = scale_rgb(shifted, flash_bri);
                 SyncOutputFrame::Rgb(r, g, b)
             }
             "beatCycle" => {
@@ -247,7 +422,8 @@ impl MusicSyncEngine {
                     .copied()
                     .unwrap_or(self.primary_rgb);
                 let col = lerp_rgb(self.prev_palette_rgb, target, self.crossfade);
-                let (r, g, b) = scale_rgb(col, bri_pct);
+                let shifted = shift_hsl(col, hue_drift * 0.55, sat_boost, self.beat_flash * punch * 0.14);
+                let (r, g, b) = scale_rgb(shifted, bri_pct);
                 SyncOutputFrame::Rgb(r, g, b)
             }
             "frequencyBlend" => {
@@ -271,7 +447,8 @@ impl MusicSyncEngine {
                 let b = ((c0[2] as f32 * wb + c1[2] as f32 * wm + c2[2] as f32 * wt) / sum)
                     .round()
                     .clamp(0.0, 255.0) as u8;
-                let (sr, sg, sb) = scale_rgb([r, g, b], bri_pct);
+                let shifted = shift_hsl([r, g, b], hue_drift * 0.4, sat_boost, 0.0);
+                let (sr, sg, sb) = scale_rgb(shifted, bri_pct);
                 SyncOutputFrame::Rgb(sr, sg, sb)
             }
             "energyShift" => {
@@ -283,7 +460,8 @@ impl MusicSyncEngine {
                     let frac = pos - (idx as f32);
                     lerp_rgb(self.palette_rgb[idx], self.palette_rgb[idx + 1], frac)
                 };
-                let (r, g, b) = scale_rgb(col, bri_pct);
+                let shifted = shift_hsl(col, hue_drift * 0.5, sat_boost, self.beat_flash * punch * 0.12);
+                let (r, g, b) = scale_rgb(shifted, bri_pct);
                 SyncOutputFrame::Rgb(r, g, b)
             }
             _ => {
@@ -412,5 +590,43 @@ mod tests {
             }
             other => panic!("expected RGB frame, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn hsl_round_trip_and_hue_shift_preserve_neutral_white() {
+        for sample in [[255, 42, 109], [0, 180, 255], [250, 200, 30], [20, 220, 90]] {
+            let (h, s, l) = rgb_to_hsl(sample);
+            let back = hsl_to_rgb(h, s, l);
+            assert!(
+                sample.iter().zip(back.iter()).all(|(&a, &b)| a.abs_diff(b) <= 1),
+                "round-trip drift for {sample:?}: got {back:?}"
+            );
+        }
+        // Neutral white keeps zero saturation without drifting into a color tint
+        let shifted_white = shift_hsl([255, 255, 255], 45.0, 1.2, 0.2);
+        assert_eq!(shifted_white, [255, 255, 255]);
+
+        // Pure blue shifted +15 deg stays blue-dominant
+        let shifted_blue = shift_hsl([0, 102, 255], 15.0, 1.0, 0.0);
+        assert!(shifted_blue[2] > shifted_blue[1] && shifted_blue[2] > shifted_blue[0]);
+    }
+
+    #[test]
+    fn adsr_envelope_snaps_on_beat_then_decays_to_sustain_and_releases() {
+        let mut adsr = AdsrEnvelope::default();
+        // Attack on beat
+        let attack_val = adsr.step(0.4, true, 0.9, 0.8, 30, false);
+        assert!(attack_val > 0.55, "expected snappy beat attack, got {attack_val}");
+        // After hold & decay ticks at lower target, peak decays toward sustain
+        let mut val = attack_val;
+        for _ in 0..8 {
+            val = adsr.step(0.35, false, 0.0, 0.8, 30, false);
+        }
+        assert!(val < attack_val && val >= 0.30, "expected decay toward sustain, got {val}");
+        // Quiet release drops cleanly near zero
+        for _ in 0..16 {
+            val = adsr.step(0.0, false, 0.0, 0.8, 30, true);
+        }
+        assert!(val < 0.02, "expected release tail near zero, got {val}");
     }
 }
